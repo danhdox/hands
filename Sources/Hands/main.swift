@@ -22,7 +22,29 @@ func runOverlayThenExit(_ marks: [ResolvedMark], seconds: TimeInterval = 6) {
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
 }
 
-if args.contains("--mcp") {
+if let wid = argValue("--ax-dump").flatMap(UInt32.init), let w = Windows.find(wid) {
+    // Developer: print the raw accessibility tree of one window (role/subrole, settable value, frame, name).
+    let app = AXUIElementCreateApplication(w.pid)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    usleep(500_000)
+    var queue: [(AXUIElement, Int)] = AXSnapshot.axWindow(pid: w.pid, windowID: wid).map { [($0, 0)] } ?? []
+    var n = 0
+    while !queue.isEmpty && n < 4000 {
+        let (el, d) = queue.removeFirst(); n += 1
+        let role = AXSnapshot.string(el, kAXRoleAttribute as String) ?? "?"
+        let sub = AXSnapshot.string(el, kAXSubroleAttribute as String) ?? ""
+        let name = (AXSnapshot.string(el, kAXDescriptionAttribute as String) ?? AXSnapshot.string(el, kAXTitleAttribute as String) ?? AXSnapshot.string(el, "AXPlaceholderValue") ?? "").prefix(50)
+        var settable: DarwinBoolean = false
+        AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable)
+        let f = AXSnapshot.windowFrameOf(el).map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height))" } ?? "-"
+        if args.contains("--all") || role.contains("Text") || settable.boolValue || sub.contains("Text") {
+            print(String(repeating: " ", count: min(d, 30)) + "\(role) \(sub) \(settable.boolValue ? "[value settable]" : "") \"\(name)\" [\(f)]")
+        }
+        queue += AXSnapshot.elements(el, kAXChildrenAttribute as String).map { ($0, d + 1) }
+    }
+    print("nodes:", n)
+    exit(0)
+} else if args.contains("--mcp") {
     MCPBridge.run()
 } else if args.contains("--capture-test") {
     NSApplication.shared.setActivationPolicy(.accessory)

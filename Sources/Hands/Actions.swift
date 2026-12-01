@@ -153,12 +153,25 @@ enum ActionRunner {
         }
         if let target {
             if isSecure(target) { throw HandsError.message("That's a password field. Please type it yourself.") }
-            AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-            let before = AXSnapshot.string(target, kAXValueAttribute as String)
-            if AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, text as CFString) == .success,
-               AXSnapshot.string(target, kAXValueAttribute as String) != before {
-                return
+            let focus = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let before = AXSnapshot.string(target, kAXValueAttribute as String) ?? ""
+            let changed = { (AXSnapshot.string(target, kAXValueAttribute as String) ?? "") != before }
+            // 1. Insert at the caret, like dictation does.
+            let insert = AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, text as CFString)
+            if insert == .success { usleep(120_000); if changed() { return } }
+            // 2. Put the caret at the end, then insert there.
+            var end = CFRange(location: (before as NSString).length, length: 0)
+            if let range = AXValueCreate(.cfRange, &end) {
+                AXUIElementSetAttributeValue(target, kAXSelectedTextRangeAttribute as CFString, range)
+                if AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
+                    usleep(120_000); if changed() { return }
+                }
             }
+            // 3. Set the whole value (empty fields, or fields that only take a full value).
+            let whole = before.isEmpty || before == text ? text : before + text
+            let set = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, whole as CFString)
+            if set == .success { usleep(120_000); if changed() { return } }
+            NSLog("Hands type: focus=%d insert=%d set=%d (no change)", focus.rawValue, insert.rawValue, set.rawValue)
         }
         // Keystrokes go to the app's active window, so only send them when that's the target window.
         guard inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) else {

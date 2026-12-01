@@ -22,7 +22,7 @@ final class Buddy {
     /// The bubble panel's current size, eased toward the bubble's wanted size so text changes don't jump.
     private var bubbleSize: CGSize = .zero
 
-    private let pointerSize = CGSize(width: 26, height: 34)
+    private let pointerSize = CGSize(width: 28, height: 36)
     /// Where the buddy sits relative to the real mouse: just below-right, so it never covers it.
     private let trailOffset = CGPoint(x: 16, y: -18)
 
@@ -136,7 +136,7 @@ final class Buddy {
         let screen = NSScreen.screens.first { $0.frame.contains(tipPosition) } ?? NSScreen.main ?? NSScreen.screens[0]
         let visible = screen.visibleFrame
 
-        var origin = CGPoint(x: tipPosition.x + 22, y: tipPosition.y - size.height - 12)
+        var origin = CGPoint(x: tipPosition.x + 32, y: tipPosition.y - size.height - 6)
         if origin.x + size.width > visible.maxX - 8 { origin.x = tipPosition.x - size.width - 10 }
         if origin.y < visible.minY + 8 { origin.y = tipPosition.y + 16 }
         origin.x = min(max(visible.minX + 8, origin.x), visible.maxX - size.width - 8)
@@ -377,26 +377,9 @@ private final class BuddyPointerView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: 2, y: 2))
-        path.addLine(to: CGPoint(x: 2, y: 26))
-        path.addLine(to: CGPoint(x: 8.5, y: 20.5))
-        path.addLine(to: CGPoint(x: 12.5, y: 29.5))
-        path.addLine(to: CGPoint(x: 16.5, y: 27.8))
-        path.addLine(to: CGPoint(x: 12.6, y: 19))
-        path.addLine(to: CGPoint(x: 20, y: 19))
-        path.closeSubpath()
-
         let shape = CAShapeLayer()
-        shape.path = path
-        shape.fillColor = buddyAccent.cgColor
-        shape.strokeColor = NSColor.white.cgColor
-        shape.lineWidth = 2
-        shape.lineJoin = .round
-        shape.shadowColor = NSColor.black.cgColor
-        shape.shadowOpacity = 0.3
-        shape.shadowRadius = 3
-        shape.shadowOffset = CGSize(width: 0, height: 1)
+        shape.path = PointerShape.path(flipped: true)
+        PointerShape.style(shape, color: buddyAccent, shadowDown: 1.2)
         layer?.addSublayer(shape)
     }
 

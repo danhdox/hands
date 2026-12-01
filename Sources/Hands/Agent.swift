@@ -101,7 +101,7 @@ final class Agent: ObservableObject, Identifiable {
                 } else {
                     shot = try await ScreenGrabber.capture(displayAt: window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
                 }
-                let items = pid.map { AXSnapshot.collect(pid: $0, within: shot.bounds, window: window?.frame) } ?? []
+                let items = pid.map { AXSnapshot.collect(pid: $0, within: shot.bounds, window: window?.frame, windowID: window?.id) } ?? []
                 let situation = Situation(agent: id, appName: window?.app ?? appName, windowTitle: window?.title ?? "",
                                           windowID: window?.id, background: !(window.map(Windows.isFrontmost) ?? true),
                                           otherAgents: others?() ?? [])
@@ -313,7 +313,7 @@ final class AgentCursor {
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
         arrow = PointerShape.layer(color: color)
-        arrow.frame = CGRect(x: 0, y: size.height - 32, width: 22, height: 32)
+        arrow.frame = CGRect(x: 0, y: size.height - 34, width: 26, height: 34)
         root.layer?.addSublayer(arrow)
 
         caption.font = .systemFont(ofSize: 12, weight: .medium)
@@ -406,23 +406,42 @@ final class AgentCursor {
 
 /// The pointer arrow used by Hands and its agents.
 enum PointerShape {
-    static func layer(color: NSColor) -> CAShapeLayer {
+    /// The Hands pointer: a geometric arrow with a straight left edge and a notched tail,
+    /// drawn with softly rounded corners. Points are in a top-left-origin 26x32 box.
+    static let outline: [CGPoint] = [(2, 2), (24.7, 21.3), (17.1, 25.2), (10.3, 19.6), (10.3, 28.4), (2, 32)]
+        .map { CGPoint(x: $0.0, y: $0.1) }
+
+    /// The outline as a path with rounded corners. `flipped` false gives bottom-left-origin layer coordinates.
+    static func path(flipped: Bool, height: CGFloat = 34, radius: CGFloat = 1.6) -> CGPath {
+        let pts = outline.map { flipped ? $0 : CGPoint(x: $0.x, y: height - $0.y) }
         let path = CGMutablePath()
-        // Drawn in a bottom-left-origin layer: tip at the top-left.
-        let pts: [CGPoint] = [(2, 30), (2, 6), (8.5, 11.5), (12.5, 2.5), (16.5, 4.2), (12.6, 13), (20, 13)].map { CGPoint(x: $0.0, y: $0.1) }
-        path.addLines(between: pts)
+        let n = pts.count
+        let mid = { (a: CGPoint, b: CGPoint) in CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+        path.move(to: mid(pts[n - 1], pts[0]))
+        for i in 0..<n {
+            path.addArc(tangent1End: pts[i], tangent2End: pts[(i + 1) % n], radius: i == 0 ? radius * 0.6 : radius)
+        }
         path.closeSubpath()
-        let shape = CAShapeLayer()
-        shape.path = path
+        return path
+    }
+
+    /// Styled like the system pointer: solid fill, crisp white outline, soft shadow.
+    static func style(_ shape: CAShapeLayer, color: NSColor, shadowDown: CGFloat) {
         shape.fillColor = color.cgColor
         shape.strokeColor = NSColor.white.cgColor
-        shape.lineWidth = 2
+        shape.lineWidth = 1.6
         shape.lineJoin = .round
         shape.shadowColor = NSColor.black.cgColor
-        shape.shadowOpacity = 0.3
-        shape.shadowRadius = 3
-        shape.shadowOffset = CGSize(width: 0, height: -1)
-        shape.anchorPoint = CGPoint(x: 0.1, y: 0.95)
+        shape.shadowOpacity = 0.35
+        shape.shadowRadius = 2.5
+        shape.shadowOffset = CGSize(width: 0, height: shadowDown)
+    }
+
+    static func layer(color: NSColor) -> CAShapeLayer {
+        let shape = CAShapeLayer()
+        shape.path = path(flipped: false)
+        style(shape, color: color, shadowDown: -1.2)
+        shape.anchorPoint = CGPoint(x: 0.08, y: 0.94)
         return shape
     }
 }

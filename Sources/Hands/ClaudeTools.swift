@@ -151,7 +151,7 @@ final class ToolHost {
     private func capture(_ w: WindowInfo?) async throws -> (CGWindowID, Look) {
         if let w {
             let shot = try await ScreenGrabber.capture(window: w.id)
-            let items = AXSnapshot.collect(pid: w.pid, within: shot.bounds, window: w.frame, limit: 200)
+            let items = AXSnapshot.collect(pid: w.pid, within: shot.bounds, window: w.frame, windowID: w.id, limit: 200)
             let look = Look(shot: shot, items: items, pid: w.pid)
             looks[w.id] = look
             return (w.id, look)

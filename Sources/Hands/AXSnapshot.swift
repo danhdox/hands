@@ -14,7 +14,39 @@ struct AXItem {
 /// instead of guessing pixels. Needs Accessibility permission; without it Hands
 /// falls back to the screenshot alone. Apps that draw their own UI (pro video apps,
 /// Blender, games) expose little here, so the screenshot still matters.
+// Private but long-stable accessibility calls, also used by window switchers:
+// map an AX window to its window-server id, and reach windows on other desktops.
+@_silgen_name("_AXUIElementGetWindow")
+private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+@_silgen_name("_AXUIElementCreateWithRemoteToken")
+private func _AXUIElementCreateWithRemoteToken(_ token: CFData) -> Unmanaged<AXUIElement>?
+
 enum AXSnapshot {
+    static func cgWindowID(of el: AXUIElement) -> CGWindowID? {
+        var id: CGWindowID = 0
+        return _AXUIElementGetWindow(el, &id) == .success && id != 0 ? id : nil
+    }
+
+    /// The accessibility element for a window-server window, on any desktop.
+    static func axWindow(pid: pid_t, windowID: CGWindowID) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        let visible: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
+        if let w = visible.first(where: { cgWindowID(of: $0) == windowID }) { return w }
+        // Windows on other desktops aren't listed; find them by element id.
+        var token = Data(count: 20)
+        token.withUnsafeMutableBytes { b in
+            b.storeBytes(of: pid, toByteOffset: 0, as: pid_t.self)
+            b.storeBytes(of: Int32(0), toByteOffset: 4, as: Int32.self)
+            b.storeBytes(of: Int32(0x636f_636f), toByteOffset: 8, as: Int32.self)   // 'coco'
+        }
+        for elementID: UInt64 in 0..<2000 {
+            token.withUnsafeMutableBytes { $0.storeBytes(of: elementID, toByteOffset: 12, as: UInt64.self) }
+            guard let el = _AXUIElementCreateWithRemoteToken(token as CFData)?.takeRetainedValue() else { continue }
+            if cgWindowID(of: el) == windowID, (attribute(el, kAXRoleAttribute) as String?) == (kAXWindowRole as String) { return el }
+        }
+        return nil
+    }
+
     static var trusted: Bool { AXIsProcessTrusted() }
 
     static func promptForTrust() {
@@ -31,7 +63,7 @@ enum AXSnapshot {
 
     /// Reads controls of one app window. `window` picks the AX window whose frame matches
     /// (so background agents read their own window); otherwise the app's focused window.
-    static func collect(pid: pid_t, within bounds: CGRect, window: CGRect? = nil, limit: Int = 160) -> [AXItem] {
+    static func collect(pid: pid_t, within bounds: CGRect, window: CGRect? = nil, windowID: CGWindowID? = nil, limit: Int = 160) -> [AXItem] {
         guard trusted else { return [] }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
@@ -39,7 +71,9 @@ enum AXSnapshot {
 
         var queue: [(AXUIElement, Int)] = []
         let windows: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
-        if let window, let match = windows.first(where: { frame($0).map { close($0, window) } ?? false }) {
+        if let windowID, let w = axWindow(pid: pid, windowID: windowID) {
+            queue.append((w, 0))
+        } else if let window, let match = windows.first(where: { frame($0).map { close($0, window) } ?? false }) {
             queue.append((match, 0))
         } else if let w: AXUIElement = attribute(app, kAXFocusedWindowAttribute) {
             queue.append((w, 0))
@@ -68,7 +102,7 @@ enum AXSnapshot {
                     items.append(AXItem(id: items.count, role: String(role.dropFirst(2)), title: label, frame: f, element: el))
                 }
             }
-            if depth < 30, let kids: [AXUIElement] = attribute(el, kAXChildrenAttribute) {
+            if depth < 64, let kids: [AXUIElement] = attribute(el, kAXChildrenAttribute) {
                 queue.append(contentsOf: kids.map { ($0, depth + 1) })
             }
         }
@@ -115,6 +149,14 @@ enum AXSnapshot {
         guard let w: AXUIElement = attribute(el, kAXWindowAttribute) else { return nil }
         return frame(w)
     }
+
+    /// Window-server id of the window an element is in.
+    static func windowIDOf(element el: AXUIElement) -> CGWindowID? {
+        guard let w: AXUIElement = attribute(el, kAXWindowAttribute) else { return nil }
+        return cgWindowID(of: w)
+    }
+
+    static func windowFrameOf(_ el: AXUIElement) -> CGRect? { frame(el) }
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool { close(a, b) }
 
