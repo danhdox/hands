@@ -28,16 +28,17 @@ final class Agent: ObservableObject, Identifiable {
     /// Short descriptions of the other running agents, for shared awareness.
     var others: (() -> [String])?
 
-    static let palette: [NSColor] = [.controlAccentColor, .systemPink, .systemOrange, .systemGreen, .systemPurple, .systemTeal]
+    /// Agent colours. Claude's own pointer (Claude Code using Hands) is orange, so agents never are.
+    static let palette: [NSColor] = [.systemBlue, .systemPink, .systemGreen, .systemPurple, .systemTeal, .systemIndigo, .systemRed]
 
-    init(id: Int, task: String, app: NSRunningApplication?) {
+    init(id: Int, task: String, app: NSRunningApplication?, color: NSColor? = nil) {
         self.id = id
         self.task = task
-        color = Agent.palette[(id - 1) % Agent.palette.count]
+        self.color = color ?? Agent.palette[(id - 1) % Agent.palette.count]
         pid = app?.processIdentifier
         if let pid { windowID = Windows.front(of: pid)?.id }
-        cursor = AgentCursor(color: color)
-        overlay.color = color
+        cursor = AgentCursor(color: self.color)
+        overlay.color = self.color
     }
 
     var isActive: Bool { phase == .thinking || phase == .working || phase == .waiting }
@@ -72,6 +73,13 @@ final class Agent: ObservableObject, Identifiable {
 
     func clearMarks() { overlay.clear() }
 
+    /// Shows the agent's reply or question beside its own pointer, at its work (or the first mark),
+    /// and leaves it up long enough to read. Questions stay until answered (or a minute).
+    func showReport(title: String, _ text: String, marks: [ResolvedMark], question: Bool) {
+        let spot = marks.first(where: { $0.kind != .note })?.anchor
+        cursor.present(title: title, text, at: spot, linger: question ? 60 : AgentCursor.readingTime(text))
+    }
+
     private func run(_ prompt: String) {
         job?.cancel()
         job = Task { [weak self] in await self?.loop(prompt) }
@@ -80,7 +88,7 @@ final class Agent: ObservableObject, Identifiable {
     private func finish(_ phase: Phase, _ status: String) {
         self.phase = phase
         self.status = status
-        cursor.hide()
+        if phase == .stopped { cursor.hide() }   // otherwise the reply is shown at the cursor first
     }
 
     // MARK: Loop
@@ -116,7 +124,6 @@ final class Agent: ObservableObject, Identifiable {
                     History.shared.add(.hands, q, agent: id)
                     phase = .waiting
                     status = q
-                    cursor.hide()
                     show(marks)
                     onReport?(self, q, marks, .question)
                     return
@@ -287,20 +294,29 @@ final class Agent: ObservableObject, Identifiable {
 
 // MARK: - Agent pointer
 
-/// An agent's own pointer on screen, in its colour, with a small glass caption saying
-/// what it's doing. It's drawn on top of everything and never moves the real mouse.
+/// An agent's own pointer on screen, in its colour. It glides like a real pointer, turning to
+/// face where it's heading, and shows what the agent is doing and its reply in a glass card
+/// beside it, long enough to read. Drawn on top of everything; never moves the real mouse.
 @MainActor
 final class AgentCursor {
     private let panel: NSPanel
-    private let caption = NSTextField(labelWithString: "")
-    private let pill: NSView
     private let arrow: CAShapeLayer
+    private let card: NSView
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let bodyLabel = NSTextField(wrappingLabelWithString: "")
+    private let dot = NSView()
+    private let color: NSColor
     private var timer: Timer?
-    private var position: CGPoint?      // Cocoa global (bottom-left origin)
+    private var position: CGPoint?          // tip, Cocoa global (bottom-left origin)
     private var goal: CGPoint = .zero
-    private let size = CGSize(width: 300, height: 90)
+    private var angle: CGFloat = 0          // current turn of the pointer, radians
+    private var hideWork: DispatchWorkItem?
+    private let size = CGSize(width: 680, height: 300)
+    private let tip = CGPoint(x: 340, y: 230)   // where the tip sits inside the panel
+    private var cardOnLeft = false
 
     init(color: NSColor) {
+        self.color = color
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
         panel.isOpaque = false
@@ -313,41 +329,104 @@ final class AgentCursor {
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
         arrow = PointerShape.layer(color: color)
-        arrow.frame = CGRect(x: 0, y: size.height - 34, width: 26, height: 34)
+        arrow.bounds = CGRect(origin: .zero, size: PointerShape.size)
+        arrow.position = tip
         root.layer?.addSublayer(arrow)
 
-        caption.font = .systemFont(ofSize: 12, weight: .medium)
-        caption.textColor = .labelColor
-        caption.lineBreakMode = .byTruncatingTail
-        caption.maximumNumberOfLines = 1
+        titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        titleLabel.textColor = .secondaryLabelColor
+        bodyLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        bodyLabel.textColor = .labelColor
+        bodyLabel.maximumNumberOfLines = 8
+        dot.wantsLayer = true
+        dot.layer?.backgroundColor = color.cgColor
+        dot.layer?.cornerRadius = 3.5
         if #available(macOS 26.0, *) {
             let g = NSGlassEffectView()
-            g.cornerRadius = 12
-            g.tintColor = color.withAlphaComponent(0.25)
+            g.cornerRadius = 14
             let inner = NSView()
-            inner.addSubview(caption)
+            [dot, titleLabel, bodyLabel].forEach(inner.addSubview)
             g.contentView = inner
-            pill = g
+            card = g
         } else {
             let v = NSVisualEffectView()
             v.material = .popover
             v.state = .active
             v.wantsLayer = true
-            v.layer?.cornerRadius = 12
-            v.addSubview(caption)
-            pill = v
+            v.layer?.cornerRadius = 14
+            [dot, titleLabel, bodyLabel].forEach(v.addSubview)
+            card = v
         }
-        root.addSubview(pill)
+        card.isHidden = true
+        root.addSubview(card)
         panel.contentView = root
     }
 
-    func say(_ text: String) {
-        caption.stringValue = text
-        caption.sizeToFit()
-        let w = min(240, caption.frame.width + 4)
-        caption.frame = NSRect(x: 10, y: 5, width: w, height: 16)
-        pill.frame = NSRect(x: 20, y: size.height - 32 - 26, width: w + 20, height: 26)
-        pill.isHidden = text.isEmpty
+    var isVisible: Bool { position != nil }
+
+    /// A one-line status while working.
+    func say(_ text: String) { layoutCard(title: nil, body: text, maxLines: 2) }
+
+    /// A reply or question, shown beside the pointer and left up long enough to read.
+    func present(title: String, _ text: String, at cgPoint: CGPoint?, linger: TimeInterval?) {
+        if let cgPoint { move(to: cgPoint) }
+        else if position == nil {
+            let m = NSEvent.mouseLocation
+            appear(at: CGPoint(x: m.x + 40, y: m.y - 30))
+        }
+        layoutCard(title: title, body: text, maxLines: 8)
+        hideWork?.cancel()
+        if let linger {
+            let work = DispatchWorkItem { [weak self] in self?.hide() }
+            hideWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + linger, execute: work)
+        }
+    }
+
+    /// Reading time for a message: about 3 words a second, never less than 5 seconds.
+    static func readingTime(_ text: String) -> TimeInterval {
+        max(5, Double(text.split(separator: " ").count) / 3.0 + 2.5)
+    }
+
+    private func layoutCard(title: String?, body: String, maxLines: Int) {
+        guard !body.isEmpty else { card.isHidden = true; return }
+        let maxW: CGFloat = 260
+        bodyLabel.maximumNumberOfLines = maxLines
+        bodyLabel.stringValue = body
+        let bounds = (body as NSString).boundingRect(with: CGSize(width: maxW, height: 1000), options: [.usesLineFragmentOrigin],
+                                                     attributes: [.font: bodyLabel.font!])
+        let lineH = ceil(bodyLabel.font!.boundingRectForFont.height)
+        let bodyH = min(ceil(bounds.height) + 2, lineH * CGFloat(maxLines))
+        let bodyW = min(maxW, ceil(bounds.width) + 6)
+        let pad: CGFloat = 12
+        let headerH: CGFloat = title == nil ? 0 : 17
+        titleLabel.stringValue = title ?? ""
+        titleLabel.sizeToFit()
+        titleLabel.isHidden = title == nil
+        dot.isHidden = title == nil
+        let w = max(bodyW, title == nil ? 0 : titleLabel.frame.width + 14) + pad * 2
+        let h = bodyH + headerH + pad * 2 - 4
+        bodyLabel.frame = NSRect(x: pad, y: pad - 3, width: bodyW, height: bodyH)
+        dot.frame = NSRect(x: pad, y: h - pad - 9, width: 7, height: 7)
+        titleLabel.frame = NSRect(x: pad + 12, y: h - pad - 13, width: titleLabel.frame.width + 4, height: 15)
+        let x = cardOnLeft ? tip.x - 14 - w : tip.x + 20
+        card.frame = NSRect(x: x, y: tip.y - 22 - h, width: w, height: h)
+        if card.isHidden {
+            card.isHidden = false
+            card.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; card.animator().alphaValue = 1 }
+        }
+    }
+
+    private func appear(at p: CGPoint) {
+        hideWork?.cancel()
+        position = p
+        goal = p
+        place()
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 1 }
+        startTimer()
     }
 
     /// Glides to a point (global CoreGraphics coordinates, top-left origin).
@@ -356,51 +435,78 @@ final class AgentCursor {
         goal = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)
         if position == nil {
             let m = NSEvent.mouseLocation
-            position = CGPoint(x: m.x + 40, y: m.y - 40)
-            place()
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 1 }
+            appear(at: CGPoint(x: m.x + 40, y: m.y - 40))
         }
-        if timer == nil {
-            let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        }
+        startTimer()
     }
 
-    /// A small press animation at the current spot.
+    private func startTimer() {
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    /// A small press at the current spot.
     func tap() {
         let squeeze = CABasicAnimation(keyPath: "transform.scale")
         squeeze.fromValue = 1
-        squeeze.toValue = 0.8
+        squeeze.toValue = 0.82
         squeeze.duration = 0.09
         squeeze.autoreverses = true
+        squeeze.isAdditive = false
         arrow.add(squeeze, forKey: "tap")
     }
 
     func hide() {
+        hideWork?.cancel()
         timer?.invalidate()
         timer = nil
         guard position != nil else { return }
         position = nil
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; panel.animator().alphaValue = 0 },
-                                             completionHandler: { [panel] in MainActor.assumeIsolated { panel.orderOut(nil) } })
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; panel.animator().alphaValue = 0 },
+                                             completionHandler: { [weak self] in MainActor.assumeIsolated {
+                                                 guard let self, self.position == nil else { return }
+                                                 self.panel.orderOut(nil)
+                                                 self.card.isHidden = true
+                                             } })
     }
 
     private func step() {
         guard var p = position else { return }
         let dx = goal.x - p.x, dy = goal.y - p.y
-        guard abs(dx) > 0.3 || abs(dy) > 0.3 else { return }
-        p.x += dx * 0.18
-        p.y += dy * 0.18
-        position = p
-        place()
+        let moving = abs(dx) > 0.5 || abs(dy) > 0.5
+        // Face the direction of travel; settle back to upright when still.
+        var target: CGFloat = 0
+        if moving, hypot(dx, dy) > 6 { target = atan2(dy, dx) - .pi * 3 / 4 }
+        var delta = target - angle
+        while delta > .pi { delta -= 2 * .pi }
+        while delta < -.pi { delta += 2 * .pi }
+        let turning = abs(delta) > 0.002
+        guard moving || turning else { return }
+        angle += delta * (moving ? 0.2 : 0.12)
+        if moving {
+            p.x += dx * 0.16
+            p.y += dy * 0.16
+            position = p
+            place()
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        arrow.setAffineTransform(CGAffineTransform(rotationAngle: angle))
+        CATransaction.commit()
     }
 
     private func place() {
         guard let p = position else { return }
-        panel.setFrameOrigin(CGPoint(x: p.x - 2, y: p.y - size.height + 2))
+        // Keep the card on screen: put it on the left of the pointer near the right edge.
+        let screen = NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main
+        let left = (screen?.visibleFrame.maxX ?? .greatestFiniteMagnitude) - p.x < 300
+        if left != cardOnLeft {
+            cardOnLeft = left
+            if !card.isHidden { card.frame.origin.x = left ? tip.x - 14 - card.frame.width : tip.x + 20 }
+        }
+        panel.setFrameOrigin(CGPoint(x: p.x - tip.x, y: p.y - tip.y))
     }
 }
 
@@ -408,11 +514,15 @@ final class AgentCursor {
 enum PointerShape {
     /// The Hands pointer: a geometric arrow with a straight left edge and a notched tail,
     /// drawn with softly rounded corners. Points are in a top-left-origin 26x32 box.
+    static let scale: CGFloat = 0.8
     static let outline: [CGPoint] = [(2, 2), (24.7, 21.3), (17.1, 25.2), (10.3, 19.6), (10.3, 28.4), (2, 32)]
-        .map { CGPoint(x: $0.0, y: $0.1) }
+        .map { CGPoint(x: 2 + ($0.0 - 2) * scale, y: 2 + ($0.1 - 2) * scale) }
+    /// The pointer's box; the tip is at (2, 2) from its top-left.
+    static var size: CGSize { CGSize(width: 2 + 22.7 * scale + 3, height: 2 + 30 * scale + 3) }
 
     /// The outline as a path with rounded corners. `flipped` false gives bottom-left-origin layer coordinates.
-    static func path(flipped: Bool, height: CGFloat = 34, radius: CGFloat = 1.6) -> CGPath {
+    static func path(flipped: Bool, height: CGFloat? = nil, radius: CGFloat = 1.4) -> CGPath {
+        let height = height ?? size.height
         let pts = outline.map { flipped ? $0 : CGPoint(x: $0.x, y: height - $0.y) }
         let path = CGMutablePath()
         let n = pts.count
@@ -441,7 +551,8 @@ enum PointerShape {
         let shape = CAShapeLayer()
         shape.path = path(flipped: false)
         style(shape, color: color, shadowDown: -1.2)
-        shape.anchorPoint = CGPoint(x: 0.08, y: 0.94)
+        // Turn and press around the tip.
+        shape.anchorPoint = CGPoint(x: 2 / size.width, y: (size.height - 2) / size.height)
         return shape
     }
 }

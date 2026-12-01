@@ -61,8 +61,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hud.show("Hands", "Turn on Accessibility for Hands so it can work in your apps. Then quit and reopen Hands.", autoHideAfter: 10)
         }
         devHooks()
-        if AXSnapshot.trusted, !SpeechListener.authorized || !ScreenGrabber.permitted {
-            hud.show("Hands is ready", "Hold ⌘⌥ and ask, or press ⌃⌥Space to type. The first time, macOS will ask for microphone, speech and screen permissions.", autoHideAfter: 8)
+        // A one-time welcome, never again on later launches (Claude Code starts Hands in the background often).
+        if !UserDefaults.standard.bool(forKey: "welcomed"), CommandLine.arguments.count == 1 {
+            UserDefaults.standard.set(true, forKey: "welcomed")
+            hud.show("Hands is ready", "Hold ⌘⌥ and ask, or press ⌃⌥Space to type.", autoHideAfter: 6)
         }
     }
 
@@ -251,7 +253,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let app = targetApp ?? NSWorkspace.shared.frontmostApplication
-        let agent = Agent(id: nextAgentID, task: text, app: app?.processIdentifier == getpid() ? nil : app)
+        // Agents on screen together always get different colours.
+        let used = Set(store.active.map { Agent.palette.firstIndex(of: $0.color) ?? -1 })
+        let preferred = (nextAgentID - 1) % Agent.palette.count
+        let free = ([preferred] + Array(0..<Agent.palette.count)).first { !used.contains($0) } ?? preferred
+        let agent = Agent(id: nextAgentID, task: text, app: app?.processIdentifier == getpid() ? nil : app, color: Agent.palette[free])
         nextAgentID += 1
         agent.others = { [weak self, weak agent] in
             (self?.store.active ?? []).filter { $0 !== agent }.map(\.summary)
@@ -290,10 +296,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .failed: title = many ? "Hands #\(agent.id) hit a problem" : "Hands hit a problem"
             default: title = many ? "Hands #\(agent.id)" : "Hands"
             }
-            if let first = marks.first(where: { $0.kind != .note }) { self.hud.point(at: first.anchor) }
-            let linger = outcome == .question ? 45 : Config.marksLinger + Double(text.count) / 18
-            self.hud.show(title, text, autoHideAfter: linger)
-            self.hudOwner = agent.id
+            // The reply appears beside the agent's own pointer; the bubble by the mouse steps aside.
+            if self.hudOwner == agent.id || self.hudOwner == nil { self.hud.hide(); self.hudOwner = nil }
+            agent.showReport(title: title, text, marks: marks, question: outcome == .question)
             if Config.speakReplies { self.speaker.speak(text) }
             self.updateIcon()
         }

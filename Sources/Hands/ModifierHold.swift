@@ -19,16 +19,16 @@ final class ModifierHold {
 
     private static let watched: NSEvent.ModifierFlags = [.command, .option, .control, .shift, .function]
 
-    init(chord: NSEvent.ModifierFlags = [.command, .option], delay: TimeInterval = 0.3) {
+    init(chord: NSEvent.ModifierFlags = [.command, .option], delay: TimeInterval = 0.45) {
         self.chord = chord
         self.delay = delay
         let handler: (NSEvent) -> Void = { [weak self] e in
             MainActor.assumeIsolated { self?.handle(e) }
         }
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: handler) {
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel], handler: handler) {
             monitors.append(g)
         }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { e in
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel], handler: { e in
             handler(e)
             return e
         }) {
@@ -37,6 +37,15 @@ final class ModifierHold {
     }
 
     private func handle(_ e: NSEvent) {
+        if e.type != .flagsChanged && e.type != .keyDown {
+            // Clicking or scrolling with ⌘⌥ held is a shortcut, not a request to talk.
+            if !started, NSEvent.modifierFlags.intersection(ModifierHold.watched) == chord {
+                pending?.cancel()
+                pending = nil
+                blocked = true
+            }
+            return
+        }
         if e.type == .keyDown {
             // Only a key pressed while the chord is held (⌘⌥Esc, ⌘⌥D…) blocks it.
             // Ordinary typing with no chord down must not.
