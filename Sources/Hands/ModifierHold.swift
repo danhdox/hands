@@ -1,0 +1,72 @@
+import AppKit
+
+/// Push-to-talk on a modifier chord with no other key (default: hold ⌘⌥).
+/// Fires `onStart` once the chord has been held for `delay` with nothing else pressed,
+/// and `onEnd` when it is released. Pressing any other key while holding (⌘⌥Esc, ⌘⌥D…)
+/// cancels it, so normal shortcuts keep working.
+/// Watching modifier keys in other apps needs Accessibility permission.
+@MainActor
+final class ModifierHold {
+    var onStart: () -> Void = {}
+    var onEnd: () -> Void = {}
+
+    private let chord: NSEvent.ModifierFlags
+    private let delay: TimeInterval
+    private var monitors: [Any] = []
+    private var pending: DispatchWorkItem?
+    private var started = false
+    private var blocked = false   // another key was pressed; wait for the chord to be let go
+
+    private static let watched: NSEvent.ModifierFlags = [.command, .option, .control, .shift, .function]
+
+    init(chord: NSEvent.ModifierFlags = [.command, .option], delay: TimeInterval = 0.3) {
+        self.chord = chord
+        self.delay = delay
+        let handler: (NSEvent) -> Void = { [weak self] e in
+            MainActor.assumeIsolated { self?.handle(e) }
+        }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: handler) {
+            monitors.append(g)
+        }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { e in
+            handler(e)
+            return e
+        }) {
+            monitors.append(l)
+        }
+    }
+
+    private func handle(_ e: NSEvent) {
+        if e.type == .keyDown {
+            // Only a key pressed while the chord is held (⌘⌥Esc, ⌘⌥D…) blocks it.
+            // Ordinary typing with no chord down must not.
+            let held = e.modifierFlags.intersection(ModifierHold.watched)
+            if held == chord, !started {
+                pending?.cancel()
+                pending = nil
+                blocked = true
+            }
+            return
+        }
+        let flags = e.modifierFlags.intersection(ModifierHold.watched)
+        if flags == chord {
+            guard !blocked, !started, pending == nil else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pending = nil
+                self.started = true
+                self.onStart()
+            }
+            pending = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        } else {
+            pending?.cancel()
+            pending = nil
+            if flags.isEmpty { blocked = false }
+            if started {
+                started = false
+                onEnd()
+            }
+        }
+    }
+}

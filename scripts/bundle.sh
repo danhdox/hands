@@ -1,0 +1,36 @@
+#!/bin/bash
+# Builds Hands and installs a signed app at ~/Applications/Hands.app.
+# Build output lives in ~/Library/Caches so it stays on an internal APFS disk
+# (external exFAT drives add ._ files that break code signing).
+#
+# Options (environment):
+#   HANDS_SIGN_IDENTITY  codesigning identity (default: first "Apple Development" one, else ad-hoc)
+#   HANDS_BUNDLE_ID      bundle identifier (default: the one in Resources/Info.plist)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Personal overrides (e.g. HANDS_BUNDLE_ID) can live in ~/.config/hands/env.
+[ -f "$HOME/.config/hands/env" ] && source "$HOME/.config/hands/env"
+BUILD="$HOME/Library/Caches/hands-build"
+APP="$HOME/Applications/Hands.app"
+
+# A stable signing identity keeps macOS permission grants across rebuilds.
+IDENTITY="${HANDS_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | grep "Apple Development" | head -1 | awk '{print $2}')}"
+IDENTITY="${IDENTITY:--}"
+
+swift build -c release --package-path "$ROOT" --scratch-path "$BUILD"
+BIN_DIR="$(swift build -c release --package-path "$ROOT" --scratch-path "$BUILD" --show-bin-path)"
+
+if pgrep -x Hands >/dev/null; then pkill -x Hands; sleep 0.5; fi
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN_DIR/Hands" "$APP/Contents/MacOS/Hands"
+cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+if [ -n "${HANDS_BUNDLE_ID:-}" ]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $HANDS_BUNDLE_ID" "$APP/Contents/Info.plist"
+fi
+xattr -cr "$APP"
+codesign --force --options runtime --entitlements "$ROOT/Resources/Hands.entitlements" --sign "$IDENTITY" "$APP"
+codesign --verify --strict "$APP"
+echo "Installed $APP"

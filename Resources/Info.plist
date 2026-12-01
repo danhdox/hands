@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Hands</string>
+	<key>CFBundleExecutable</key>
+	<string>Hands</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.danhdox.hands</string>
+	<key>CFBundleName</key>
+	<string>Hands</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Hands listens while you hold the hotkey so you can ask about your screen.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Hands turns your spoken question into text, on this Mac where supported.</string>
+</dict>
+</plist>

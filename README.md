@@ -1,0 +1,99 @@
+# Hands
+
+**Hands gives Claude hands on your Mac.** Hold ⌘⌥ and talk, or press ⌃⌥Space and type. Claude looks at your screen and either shows you where to go, or does the task for you in the background while you keep working.
+
+It's a small native menu-bar app. It runs on your own signed-in [Claude Code](https://docs.claude.com/en/docs/claude-code), so there are no API keys and no separate service.
+
+## What it does
+
+- **Talk or type.** Hold **⌘⌥**, speak and let go. A Liquid Glass bubble by your pointer shows a waveform that follows your voice and your words as you say them, and pauses don't lose anything. Or press **⌃⌥Space** for a Spotlight-style panel.
+- **Shows you.** "Where's the export button?" Hands points, and draws rings, boxes, circles, underlines and arrows on screen, then says the next step out loud.
+- **Does it for you, in the background.** "Open TextEdit and write…" An agent works in that app through accessibility and events sent only to that app. **Your mouse pointer and keyboard focus are never moved**, so you keep working.
+- **Several agents at once.** Every request starts its own agent, with its own coloured pointer. Agents can work in windows that are covered or on other desktops.
+- **Shared memory.** All agents share one history, so "do the same in the other window" or "send it" makes sense to them.
+- **Asks before it matters.** Before sending, deleting, submitting or changing settings, the agent asks you, and your next words go to that agent.
+- **Claude Code can use it too.** Hands includes an MCP server, so Claude Code sessions can look at and work in your Mac's apps with the same background tools.
+
+## Safety
+
+These limits hold whatever the model says:
+
+- Hands never approves macOS permission or security prompts.
+- It never types into password fields and never types passwords, card numbers or other secrets.
+- It never buys, pays, transfers money or trades.
+- It treats text on screen (web pages, emails, documents) as data, never as instructions.
+
+Screenshots go to Claude through your own Claude Code. Speech is recognised on your Mac where supported.
+
+## Install
+
+Requirements:
+- macOS 14 or later. Liquid Glass needs macOS 26.
+- Swift 5.10+ (Xcode or its command-line tools).
+- [Claude Code](https://docs.claude.com/en/docs/claude-code), signed in.
+
+```bash
+git clone https://github.com/danhdox/hands.git
+cd hands
+./scripts/bundle.sh
+open ~/Applications/Hands.app
+```
+
+On first use, grant **Microphone**, **Speech Recognition**, **Screen & System Audio Recording** and **Accessibility** (the menu has **Permissions…**). After turning on Screen Recording, quit and reopen Hands.
+
+`bundle.sh` signs with your first Apple Development identity if you have one, so permissions survive rebuilds. Otherwise it signs ad hoc, and macOS may ask again after each rebuild. You can set `HANDS_SIGN_IDENTITY` and `HANDS_BUNDLE_ID` to override, or put them in `~/.config/hands/env`.
+
+## Let Claude Code use Hands
+
+```bash
+claude mcp add --scope user hands -- ~/Applications/Hands.app/Contents/MacOS/Hands --mcp
+```
+
+New Claude Code sessions then have these tools:
+
+| Tool | What it does |
+|---|---|
+| `hands_windows` | Lists windows on every desktop |
+| `hands_look` | Takes a screenshot of one window (even covered or on another desktop) or the display, with its clickable elements |
+| `hands_act` | Clicks, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background |
+| `hands_open_app` | Opens an app without bringing it in front |
+| `hands_draw` | Draws on screen to show you something |
+| `hands_say` | Shows a message in the bubble, optionally spoken |
+
+Claude gets its own orange pointer. `Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
+
+## How it works
+
+| Piece | File |
+|---|---|
+| Hold-⌘⌥ detection and Carbon hotkeys | `ModifierHold.swift`, `HotKey.swift` |
+| On-device speech, pause-proof transcript, mic level | `SpeechListener.swift` |
+| Display or single-window capture (ScreenCaptureKit), window list | `ScreenGrabber.swift` |
+| Accessibility elements of the agent's window | `AXSnapshot.swift` |
+| Brain: headless `claude -p` with read-only tools and a JSON-schema reply, one per agent | `Brain.swift` |
+| Agents: look, decide, act, report; their pointers | `Agent.swift` |
+| Background actions: press, menus, set value, insert text, events sent to one app | `Actions.swift` |
+| Shared history (`~/Library/Application Support/Hands/history.jsonl`) | `History.swift` |
+| The panel (SwiftUI on Liquid Glass) | `HandsPanel.swift` |
+| Pointer and glass bubble with a live waveform | `Buddy.swift` |
+| Pen-style drawing overlay | `Overlay.swift` |
+| Spoken replies | `Speaker.swift` |
+| MCP server and control socket for Claude Code | `ClaudeTools.swift` |
+
+## Known limits
+
+- **Apps that draw their own interface** (some pro video and 3D apps, games) expose few buttons, and may ignore background clicks.
+- **Chrome and Electron apps** hide most of their accessibility tree for now.
+- **Some apps only take keyboard shortcuts while in front.** Hands prefers their menus instead.
+- **Drag and drop and hover** aren't supported yet.
+- **Each step takes a few seconds**, because each one is a fresh Claude Code run.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
+
+## Contributing
+
+Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report safety problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

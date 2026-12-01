@@ -1,0 +1,249 @@
+import AppKit
+import ApplicationServices
+
+/// One step Claude asked Hands to perform. Coordinates are screenshot pixels.
+struct Action: Codable {
+    var type: String          // click | double_click | right_click | type | set_value | key | menu | scroll | open_app | use_window | wait
+    var element: Int?         // accessibility element id, preferred over x/y
+    var x: Double?
+    var y: Double?
+    var text: String?         // type / set_value text, menu path ("File > New"), app name
+    var keys: String?         // for key, e.g. "cmd+s", "return"
+    var dy: Double?           // for scroll, lines; positive scrolls down
+    var window: Int?          // for use_window
+}
+
+/// Where an agent is working: one app, one window, and what it last saw there.
+struct ActionContext {
+    let pid: pid_t
+    let windowID: CGWindowID?
+    let shot: Shot
+    let items: [AXItem]
+}
+
+/// Carries out actions in the background: through accessibility first, then by sending
+/// events straight to the target app. The user's own mouse pointer and keyboard focus
+/// are never moved, so he can keep working while agents run.
+/// Hard limit that holds whatever the model says: never types into password fields.
+@MainActor
+enum ActionRunner {
+    private static let source = CGEventSource(stateID: .privateState)
+
+    /// Where on screen an action lands, in global CoreGraphics points (top-left origin), if it has a target.
+    static func target(of action: Action, in ctx: ActionContext) -> CGPoint? {
+        if let id = action.element, let item = ctx.items.first(where: { $0.id == id }) {
+            return CGPoint(x: item.frame.midX, y: item.frame.midY)
+        }
+        if let x = action.x, let y = action.y { return ctx.shot.toGlobal(CGPoint(x: x, y: y)) }
+        return nil
+    }
+
+    /// Performs one action. Returns a short past-tense note for the shared history.
+    static func perform(_ action: Action, in ctx: ActionContext) async throws -> String {
+        let item = action.element.flatMap { id in ctx.items.first { $0.id == id } }
+        let point = target(of: action, in: ctx)
+        let name = item.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
+        switch action.type {
+        case "click":
+            if let item, press(item) { return "clicked \(name)" }
+            guard let point else { throw HandsError.message("I didn't know where to click.") }
+            postClick(at: point, count: 1, right: false, ctx: ctx)
+            return "clicked \(name)"
+        case "double_click":
+            guard let point else { throw HandsError.message("I didn't know where to double-click.") }
+            postClick(at: point, count: 2, right: false, ctx: ctx)
+            return "double-clicked \(name)"
+        case "right_click":
+            if let item, AXUIElementPerformAction(item.element, kAXShowMenuAction as CFString) == .success { return "opened the menu on \(name)" }
+            guard let point else { throw HandsError.message("I didn't know where to right-click.") }
+            postClick(at: point, count: 1, right: true, ctx: ctx)
+            return "right-clicked \(name)"
+        case "type":
+            let text = action.text ?? ""
+            try typeText(text, into: item?.element, at: item == nil ? point : nil, ctx: ctx)
+            return "typed \"\(text.prefix(60))\""
+        case "set_value":
+            guard let item else { throw HandsError.message("I need a field to set.") }
+            if isSecure(item.element) { throw HandsError.message("That's a password field. Please type it yourself.") }
+            let r = AXUIElementSetAttributeValue(item.element, kAXValueAttribute as CFString, (action.text ?? "") as CFString)
+            if r != .success { try typeText(action.text ?? "", into: item.element, at: nil, ctx: ctx) }
+            return "set \(name) to \"\((action.text ?? "").prefix(60))\""
+        case "key":
+            try pressKeys(action.keys ?? "", pid: ctx.pid)
+            return "pressed \(action.keys ?? "")"
+        case "menu":
+            try chooseMenu(action.text ?? "", pid: ctx.pid)
+            return "chose \(action.text ?? "") from the menu"
+        case "scroll":
+            scroll(lines: action.dy ?? 3, at: point ?? CGPoint(x: ctx.shot.bounds.midX, y: ctx.shot.bounds.midY), ctx: ctx)
+            return "scrolled"
+        case "wait":
+            try await Task.sleep(nanoseconds: 800_000_000)
+            return "waited"
+        default:
+            throw HandsError.message("I don't know how to \(action.type).")
+        }
+    }
+
+    // MARK: Accessibility
+
+    /// Presses an element without the mouse: press, else pick/select it, else confirm it.
+    static func press(_ item: AXItem) -> Bool {
+        let el = item.element
+        if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success { return true }
+        if ["Row", "OutlineRow", "Cell", "Tab"].contains(item.role),
+           AXUIElementSetAttributeValue(el, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success { return true }
+        if AXUIElementPerformAction(el, kAXPickAction as CFString) == .success { return true }
+        return AXUIElementPerformAction(el, kAXConfirmAction as CFString) == .success
+    }
+
+    /// Chooses a menu command by path, e.g. "File > New Document", through accessibility.
+    static func chooseMenu(_ path: String, pid: pid_t) throws {
+        let parts = path.split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        let app = AXUIElementCreateApplication(pid)
+        guard var current = AXSnapshot.element(app, kAXMenuBarAttribute as String), !parts.isEmpty else {
+            throw HandsError.message("I couldn't reach that app's menus.")
+        }
+        for (i, part) in parts.enumerated() {
+            var kids = AXSnapshot.elements(current, kAXChildrenAttribute as String)
+            // Menu bar items and menu items keep their items inside a child menu.
+            if kids.count == 1, AXSnapshot.string(kids[0], kAXRoleAttribute as String) == "AXMenu" {
+                kids = AXSnapshot.elements(kids[0], kAXChildrenAttribute as String)
+            }
+            let titles = kids.map { (AXSnapshot.string($0, kAXTitleAttribute as String) ?? "").lowercased().replacingOccurrences(of: "…", with: "...") }
+            let want = part.replacingOccurrences(of: "…", with: "...")
+            guard let idx = titles.firstIndex(of: want) ?? titles.firstIndex(where: { $0.hasPrefix(want) }) else {
+                throw HandsError.message("I couldn't find \(parts[i]) in the menu.")
+            }
+            current = kids[idx]
+            if i == parts.count - 1 {
+                guard AXUIElementPerformAction(current, kAXPressAction as CFString) == .success else {
+                    throw HandsError.message("That menu item didn't respond.")
+                }
+            }
+        }
+    }
+
+    static func isSecure(_ el: AXUIElement) -> Bool {
+        AXSnapshot.string(el, kAXSubroleAttribute as String) == (kAXSecureTextFieldSubrole as String)
+    }
+
+    // MARK: Typing
+
+    /// Types into a field without taking keyboard focus from the user: inserts through
+    /// accessibility when the field allows it, else sends keystrokes to that app only.
+    static func typeText(_ text: String, into element: AXUIElement?, at point: CGPoint?, ctx: ActionContext) throws {
+        if element == nil, let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(150_000) }
+        let target = element ?? AXSnapshot.focusedElement(pid: ctx.pid)
+        if let target {
+            if isSecure(target) { throw HandsError.message("That's a password field. Please type it yourself.") }
+            AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let before = AXSnapshot.string(target, kAXValueAttribute as String)
+            if AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, text as CFString) == .success,
+               AXSnapshot.string(target, kAXValueAttribute as String) != before {
+                return
+            }
+        }
+        let utf16 = Array(text.utf16)
+        var index = 0
+        while index < utf16.count {
+            let chunk = Array(utf16[index..<min(index + 16, utf16.count)])
+            for keyDown in [true, false] {
+                let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+                chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+                e?.postToPid(ctx.pid)
+            }
+            usleep(12_000)
+            index += 16
+        }
+    }
+
+    static func pressKeys(_ combo: String, pid: pid_t) throws {
+        var flags: CGEventFlags = []
+        var keyCode: CGKeyCode?
+        for part in combo.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            switch part {
+            case "cmd", "command": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "opt", "option", "alt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            default: keyCode = keyCodes[part]
+            }
+        }
+        guard let keyCode else { throw HandsError.message("I don't know the key \(combo).") }
+        for keyDown in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown)
+            e?.flags = flags
+            e?.postToPid(pid)
+            usleep(30_000)
+        }
+    }
+
+    // MARK: Mouse, sent to the app only
+
+    /// Clicks inside the target window by sending the events to that app alone.
+    /// The real pointer stays where the user left it.
+    static func postClick(at point: CGPoint, count: Int, right: Bool, ctx: ActionContext) {
+        let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
+        let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
+        let button: CGMouseButton = right ? .right : .left
+        for clickNumber in 1...max(1, count) {
+            for type in [down, up] {
+                guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { continue }
+                e.setIntegerValueField(.mouseEventClickState, value: Int64(clickNumber))
+                if let w = ctx.windowID {
+                    e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
+                    e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
+                }
+                e.postToPid(ctx.pid)
+                usleep(type == down ? 30_000 : 60_000)
+            }
+        }
+    }
+
+    static func scroll(lines: Double, at point: CGPoint, ctx: ActionContext) {
+        guard let e = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1,
+                              wheel1: Int32(-lines.rounded()), wheel2: 0, wheel3: 0) else { return }
+        e.location = point
+        if let w = ctx.windowID {
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
+        }
+        e.postToPid(ctx.pid)
+    }
+
+    private static let keyCodes: [String: CGKeyCode] = {
+        var map: [String: CGKeyCode] = [
+            "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
+            "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
+            "home": 115, "end": 119, "pageup": 116, "pagedown": 121, "forwarddelete": 117,
+            "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+            "-": 27, "=": 24, "[": 33, "]": 30, ";": 41, "'": 39, ",": 43, ".": 47, "/": 44, "\\": 42, "`": 50,
+        ]
+        let letters: [(String, CGKeyCode)] = [
+            ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8), ("v", 9),
+            ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("o", 31), ("u", 32),
+            ("i", 34), ("p", 35), ("l", 37), ("j", 38), ("k", 40), ("n", 45), ("m", 46),
+            ("1", 18), ("2", 19), ("3", 20), ("4", 21), ("5", 23), ("6", 22), ("7", 26), ("8", 28), ("9", 25), ("0", 29),
+        ]
+        for (k, v) in letters { map[k] = v }
+        return map
+    }()
+
+    // MARK: Apps
+
+    /// Opens an app without bringing it in front of the user's work.
+    static func openApp(named name: String) async throws -> NSRunningApplication {
+        let fm = FileManager.default
+        let dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+                    "\(NSHomeDirectory())/Applications", "/Applications/Utilities"]
+        for dir in dirs {
+            let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).app")
+            guard fm.fileExists(atPath: url.path) else { continue }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            return try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        }
+        throw HandsError.message("I couldn't find an app called \(name).")
+    }
+}
