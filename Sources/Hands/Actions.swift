@@ -65,8 +65,7 @@ enum ActionRunner {
         case "set_value":
             guard let item else { throw HandsError.message("I need a field to set.") }
             if isSecure(item.element) { throw HandsError.message("That's a password field. Please type it yourself.") }
-            let r = AXUIElementSetAttributeValue(item.element, kAXValueAttribute as CFString, (action.text ?? "") as CFString)
-            if r != .success { try typeText(action.text ?? "", into: item.element, at: nil, ctx: ctx) }
+            try replaceText(action.text ?? "", in: item.element, ctx: ctx)
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
             // With an element, the key goes to that field; otherwise to whatever has focus in the agent's window.
@@ -179,6 +178,34 @@ enum ActionRunner {
                 usleep(12_000)
                 index += 16
             }
+        }
+    }
+
+    /// Replaces a field's whole contents. Native fields take a new value directly; web editors
+    /// get their text selected through accessibility, deleted, and the new text typed paragraph by paragraph.
+    static func replaceText(_ text: String, in el: AXUIElement, ctx: ActionContext) throws {
+        let current = { AXSnapshot.string(el, kAXValueAttribute as String) ?? "" }
+        if AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString) == .success {
+            for _ in 0..<8 { usleep(80_000); if current() == text { return } }
+        }
+        try withKeyboard(ctx, focusing: el) {
+            for _ in 0..<3 where !current().isEmpty {
+                var all = CFRange(location: 0, length: (current() as NSString).length)
+                if let range = AXValueCreate(.cfRange, &all) {
+                    AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, range)
+                    usleep(100_000)
+                }
+                try pressKeys("delete", pid: ctx.pid)
+                usleep(250_000)
+            }
+        }
+        guard current().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw HandsError.message("I couldn't clear that field from the background.")
+        }
+        let paragraphs = text.components(separatedBy: "\n")
+        for (i, p) in paragraphs.enumerated() {
+            if i > 0 { try withKeyboard(ctx, focusing: el) { try pressKeys("return", pid: ctx.pid) } }
+            if !p.isEmpty { try typeText(p, into: el, at: nil, ctx: ctx) }
         }
     }
 
