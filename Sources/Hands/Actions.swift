@@ -69,6 +69,9 @@ enum ActionRunner {
             if r != .success { try typeText(action.text ?? "", into: item.element, at: nil, ctx: ctx) }
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
+            guard inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) else {
+                throw HandsError.message("That app's active window isn't this one, so the key could go to the wrong window. Use a menu or a button instead.")
+            }
             try pressKeys(action.keys ?? "", pid: ctx.pid)
             return "pressed \(action.keys ?? "")"
         case "menu":
@@ -124,6 +127,13 @@ enum ActionRunner {
         }
     }
 
+    /// True when `frame` is the agent's window (or the agent has no specific window).
+    static func inTargetWindow(_ frame: CGRect?, _ ctx: ActionContext) -> Bool {
+        guard let id = ctx.windowID else { return true }
+        guard let frame, let w = Windows.find(id) else { return false }
+        return AXSnapshot.sameFrame(frame, w.frame)
+    }
+
     static func isSecure(_ el: AXUIElement) -> Bool {
         AXSnapshot.string(el, kAXSubroleAttribute as String) == (kAXSecureTextFieldSubrole as String)
     }
@@ -134,7 +144,13 @@ enum ActionRunner {
     /// accessibility when the field allows it, else sends keystrokes to that app only.
     static func typeText(_ text: String, into element: AXUIElement?, at point: CGPoint?, ctx: ActionContext) throws {
         if element == nil, let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(150_000) }
-        let target = element ?? AXSnapshot.focusedElement(pid: ctx.pid)
+        var target = element
+        if target == nil {
+            // The app's focused field may be in another of its windows; only use it when it's in ours.
+            let focused = AXSnapshot.focusedElement(pid: ctx.pid)
+            if let focused, inTargetWindow(AXSnapshot.windowFrame(of: focused), ctx) { target = focused }
+            else { throw HandsError.message("The text box in that window isn't focused, so typing could land in another window. Give an element to type into.") }
+        }
         if let target {
             if isSecure(target) { throw HandsError.message("That's a password field. Please type it yourself.") }
             AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -143,6 +159,10 @@ enum ActionRunner {
                AXSnapshot.string(target, kAXValueAttribute as String) != before {
                 return
             }
+        }
+        // Keystrokes go to the app's active window, so only send them when that's the target window.
+        guard inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) else {
+            throw HandsError.message("That app is busy in another window, so I won't type from the background. Try again with the window in front.")
         }
         let utf16 = Array(text.utf16)
         var index = 0

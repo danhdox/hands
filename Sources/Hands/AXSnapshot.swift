@@ -35,6 +35,7 @@ enum AXSnapshot {
         guard trusted else { return [] }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
+        exposeWebContent(app)
 
         var queue: [(AXUIElement, Int)] = []
         let windows: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
@@ -49,12 +50,16 @@ enum AXSnapshot {
         var items: [AXItem] = []
         var seenFrames = Set<String>()
         var visited = 0
-        let deadline = Date().addingTimeInterval(0.6)
+        let deadline = Date().addingTimeInterval(1.5)
 
-        while !queue.isEmpty, visited < 4000, items.count < limit, Date() < deadline {
+        while !queue.isEmpty, visited < 12000, items.count < limit, Date() < deadline {
             let (el, depth) = queue.removeFirst()
             visited += 1
-            let role: String = attribute(el, kAXRoleAttribute) ?? ""
+            var role: String = attribute(el, kAXRoleAttribute) ?? ""
+            // Web text editors (contenteditable) often show up as plain groups; an editable one is a text area.
+            if role == "AXGroup", let ancestor: AXUIElement = attribute(el, "AXEditableAncestor"), CFEqual(ancestor, el) {
+                role = "AXTextArea"
+            }
             if roles.contains(role), let f = frame(el), f.width > 3, f.height > 3, f.intersects(bounds) {
                 let label = title(of: el, role: role)
                 let key = "\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))"
@@ -68,6 +73,19 @@ enum AXSnapshot {
             }
         }
         return items
+    }
+
+    /// Chrome and Electron apps only build their page's accessibility tree when asked;
+    /// this asks, once per app, so web buttons and text boxes can be pressed and typed into.
+    private static var exposed = Set<pid_t>()
+    static func exposeWebContent(_ app: AXUIElement) {
+        var pid: pid_t = 0
+        AXUIElementGetPid(app, &pid)
+        guard !exposed.contains(pid) else { return }
+        exposed.insert(pid)
+        if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+            usleep(400_000)   // give the app a moment to build the tree
+        }
     }
 
     private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
@@ -85,6 +103,20 @@ enum AXSnapshot {
     static func focusedElement(pid: pid_t) -> AXUIElement? {
         attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)
     }
+
+    /// The app's focused window frame, if it reports one.
+    static func focusedWindowFrame(pid: pid_t) -> CGRect? {
+        let app = AXUIElementCreateApplication(pid)
+        guard let w: AXUIElement = attribute(app, kAXFocusedWindowAttribute) else { return nil }
+        return frame(w)
+    }
+
+    static func windowFrame(of el: AXUIElement) -> CGRect? {
+        guard let w: AXUIElement = attribute(el, kAXWindowAttribute) else { return nil }
+        return frame(w)
+    }
+
+    static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool { close(a, b) }
 
     static func string(_ el: AXUIElement, _ name: String) -> String? { attribute(el, name) }
     static func elements(_ el: AXUIElement, _ name: String) -> [AXUIElement] { attribute(el, name) ?? [] }

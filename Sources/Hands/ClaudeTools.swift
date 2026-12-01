@@ -179,6 +179,14 @@ final class ToolHost {
                 t += "\(e.id) \(e.role) \"\(e.title)\" [\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))]\n"
             }
         }
+        if let f = AXSnapshot.focusedElement(pid: look.pid) {
+            let role = AXSnapshot.string(f, kAXRoleAttribute as String) ?? "?"
+            let name = AXSnapshot.string(f, kAXDescriptionAttribute as String) ?? AXSnapshot.string(f, kAXTitleAttribute as String) ?? ""
+            let win = AXSnapshot.element(f, kAXWindowAttribute as String).flatMap { AXSnapshot.string($0, kAXTitleAttribute as String) } ?? "?"
+            var settable: DarwinBoolean = false
+            AXUIElementIsAttributeSettable(f, kAXSelectedTextAttribute as CFString, &settable)
+            t += "Keyboard focus in this app: \(role) \"\(name)\" in window \"\(win)\"\(settable.boolValue ? ", accepts text" : "") (type with no element goes here).\n"
+        }
         let image = (try? Data(contentsOf: look.shot.url))?.base64EncodedString() ?? ""
         return ["text": t, "image": image]
     }

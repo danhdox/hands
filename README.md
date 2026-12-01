@@ -83,7 +83,8 @@ Claude gets its own orange pointer. `Hands --mcp` is a thin bridge to the runnin
 ## Known limits
 
 - **Apps that draw their own interface** (some pro video and 3D apps, games) expose few buttons, and may ignore background clicks.
-- **Chrome and Electron apps** hide most of their accessibility tree for now.
+- **Chrome and other Chromium browsers** ignore background typing, and their rich text editors (such as X's compose box) don't show up as text fields. Hands asks them to expose their buttons, but typing into web editors needs the app in front, which isn't supported yet.
+- **Typing and key presses only go to an app's active window.** If the agent's window isn't the active one, Hands refuses rather than risk typing into another window.
 - **Some apps only take keyboard shortcuts while in front.** Hands prefers their menus instead.
 - **Drag and drop and hover** aren't supported yet.
 - **Each step takes a few seconds**, because each one is a fresh Claude Code run.
