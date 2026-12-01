@@ -1,0 +1,356 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Hands demo</title>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #F3EEE6; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #1d1d1f; -webkit-font-smoothing: antialiased; }
+  .layer { position: absolute; inset: 0; }
+
+  /* Hero and end card */
+  #hero { background: radial-gradient(900px 600px at 30% 45%, rgba(239,128,72,.22), transparent 70%), #F3EEE6; }
+  #end { background: radial-gradient(900px 560px at 50% 42%, rgba(239,128,72,.22), transparent 70%), #F3EEE6; }
+  .word { position: absolute; font-weight: 700; letter-spacing: -4px; }
+  .sub { position: absolute; font-weight: 500; color: #6e6a64; letter-spacing: -.5px; }
+
+  /* The Mac */
+  #mac { position: absolute; left: 160px; top: 40px; width: 1600px; height: 1000px; border-radius: 26px; overflow: hidden;
+         box-shadow: 0 40px 120px rgba(80,50,20,.28), 0 0 0 1px rgba(0,0,0,.06); transform-origin: 50% 36%;
+         background: radial-gradient(1000px 700px at 20% 20%, #ffd7bd, transparent 60%),
+                     radial-gradient(900px 700px at 85% 80%, #d9c9f5, transparent 60%),
+                     linear-gradient(160deg, #f6c7a8, #e9d6f0 60%, #c9d8f5); }
+  .menubar { position: absolute; left: 0; top: 0; right: 0; height: 30px; background: rgba(255,255,255,.35); backdrop-filter: blur(20px);
+             font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 20px; padding: 0 18px; color: rgba(0,0,0,.8); }
+  .menubar span { font-weight: 500; }
+  .menubar .right { margin-left: auto; display: flex; gap: 16px; align-items: center; }
+
+  .win { position: absolute; background: #fbfbfb; border-radius: 14px; overflow: hidden;
+         box-shadow: 0 22px 60px rgba(0,0,0,.22), 0 0 0 .5px rgba(0,0,0,.18); }
+  .titlebar { height: 40px; display: flex; align-items: center; padding: 0 14px; gap: 8px; background: #f2f2f2; border-bottom: 1px solid rgba(0,0,0,.07);
+              font-size: 13px; font-weight: 600; color: #8a8a8a; }
+  .dot { width: 12px; height: 12px; border-radius: 6px; background: #d6d6d6; }
+  .active .dot:nth-child(1) { background: #ff5f57; } .active .dot:nth-child(2) { background: #febc2e; } .active .dot:nth-child(3) { background: #28c840; }
+  .active .titlebar { color: #3a3a3a; }
+  .ttl { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; }
+
+  .doc { padding: 22px 26px; font-size: 17px; line-height: 1.55; color: #222; white-space: pre-wrap; }
+  .caret { display: inline-block; width: 2px; height: 20px; background: #0a84ff; vertical-align: -4px; margin-left: 1px; }
+
+  #calc { background: #1e1e1f; }
+  #calc .titlebar { background: #1e1e1f; border: none; }
+  .disp { height: 110px; color: #fff; text-align: right; padding: 18px 22px 0; }
+  .disp .expr { font-size: 22px; color: #9a9a9a; height: 28px; }
+  .disp .val { font-size: 52px; font-weight: 300; }
+  .key { position: absolute; width: 52px; height: 52px; border-radius: 26px; background: #3b3b3d; color: #fff; display: flex;
+         align-items: center; justify-content: center; font-size: 22px; font-weight: 500; }
+  .key.op { background: #ff9f0a; } .key.fn { background: #5b5b5e; }
+
+  /* Glass bubble */
+  .glass { position: absolute; background: rgba(255,255,255,.55); backdrop-filter: blur(26px) saturate(1.6);
+           border: 1px solid rgba(255,255,255,.7); box-shadow: 0 10px 34px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.8); }
+  #bubble { border-radius: 22px; padding: 12px 18px 14px; width: 360px; }
+  #bubble .head { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: #6b6b6b; height: 18px; }
+  #bubble .text { font-size: 19px; line-height: 1.35; margin-top: 4px; color: #1d1d1f; }
+  .bars { display: flex; gap: 2.5px; align-items: center; height: 18px; }
+  .bars i { display: block; width: 3px; border-radius: 2px; background: #0a84ff; }
+
+  .pill { position: absolute; border-radius: 14px; padding: 6px 12px; font-size: 16px; font-weight: 600; white-space: nowrap; }
+
+  #caption { position: absolute; left: 50%; top: 985px; transform: translateX(-50%); font-size: 24px; font-weight: 600;
+             padding: 12px 24px; border-radius: 24px; color: #1d1d1f; white-space: nowrap; }
+
+  #term { position: absolute; border-radius: 18px; background: rgba(28,27,26,.92); color: #e8e4dd; font: 18px/1.6 "SF Mono", Menlo, monospace;
+          padding: 18px 24px; box-shadow: 0 30px 80px rgba(0,0,0,.35); }
+  #term .p { color: #ef8048; } #term .m { color: #8f8a82; }
+</style>
+</head>
+<body>
+
+<div id="macwrap" class="layer">
+  <div id="mac">
+    <div class="menubar"><b>Notes</b><span>File</span><span>Edit</span><span>Format</span><span>View</span><span>Window</span>
+      <div class="right"><svg width="16" height="16" viewBox="0 0 100 120"><path d="M10 6 L10 96 L32 76 L46 108 L60 102 L46 71 L76 71 Z" fill="#000"/></svg><span>Mon 9:41</span></div></div>
+
+    <div id="textedit" class="win" style="left:70px;top:150px;width:470px;height:400px">
+      <div class="titlebar"><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="ttl">Launch note</div></div>
+      <div class="doc" id="tedoc"></div>
+    </div>
+
+    <div id="calc" class="win" style="left:1250px;top:190px;width:260px;height:430px">
+      <div class="titlebar"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+      <div class="disp"><div class="expr" id="cexpr"></div><div class="val" id="cval">0</div></div>
+    </div>
+
+    <div id="notes" class="win active" style="left:560px;top:110px;width:640px;height:560px">
+      <div class="titlebar"><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="ttl">Monday</div>
+        <svg id="share" style="position:absolute;right:22px;top:9px" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6b6b6b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+      </div>
+      <div class="doc" id="notedoc"></div>
+    </div>
+
+    <svg id="ink" class="layer" width="1600" height="1000" style="position:absolute;left:0;top:0;overflow:visible">
+      <path id="circ" fill="none" stroke="#ef8048" stroke-width="4" stroke-linecap="round"/>
+      <path id="arrow" fill="none" stroke="#ef8048" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+
+    <div id="term"></div>
+
+    <!-- the user's own pointer -->
+    <svg id="userptr" style="position:absolute" width="26" height="32" viewBox="0 0 100 120"><path d="M10 6 L10 96 L32 76 L46 108 L60 102 L46 71 L76 71 Z" fill="#111" stroke="#fff" stroke-width="7" stroke-linejoin="round"/></svg>
+
+    <div id="bubble" class="glass"><div class="head"><div class="bars" id="bars"></div><svg id="spark" width="14" height="14" viewBox="0 0 24 24"><path d="M12 1 C13 8 16 11 23 12 C16 13 13 16 12 23 C11 16 8 13 1 12 C8 11 11 8 12 1Z" fill="#0a84ff"/></svg><span id="bstatus">Listening</span></div><div class="text" id="btext"></div></div>
+
+    <div id="m1" style="position:absolute"></div>
+    <div id="m2" style="position:absolute"></div>
+    <div id="p1" class="pill glass"></div>
+    <div id="p2" class="pill glass"></div>
+    <div id="ripple" style="position:absolute;border-radius:50%;border:3px solid #ef8048"></div>
+  </div>
+  <div id="caption" class="glass"></div>
+</div>
+
+<div id="hero" class="layer">
+  <div id="heroM" style="position:absolute;left:330px;top:300px"></div>
+  <div class="word" id="heroW" style="left:760px;top:330px;font-size:190px">Hands</div>
+  <div class="sub" id="heroS" style="left:772px;top:560px;font-size:50px">Claude's hands on your Mac.</div>
+</div>
+
+<div id="end" class="layer">
+  <div id="endM" style="position:absolute;left:890px;top:210px"></div>
+  <div class="word" style="left:0;right:0;text-align:center;top:440px;font-size:130px" id="endW">Hands</div>
+  <div class="sub" style="left:0;right:0;text-align:center;top:610px;font-size:38px" id="endS">Open source. Talk or type, and Claude works in the background.</div>
+  <div class="sub" style="left:0;right:0;text-align:center;top:690px;font-size:34px;color:#ef8048;font-weight:600" id="endL">github.com/danhdox/hands</div>
+</div>
+
+<script>
+const clamp = x => Math.max(0, Math.min(1, x));
+const eo = x => 1 - Math.pow(1 - clamp(x), 4);
+const eio = x => { x = clamp(x); return x < .5 ? 8*x*x*x*x : 1 - Math.pow(-2*x + 2, 4)/2; };
+const lerp = (a, b, k) => a + (b - a) * k;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const $ = id => document.getElementById(id);
+const ORANGE = '#ef8048', PINK = '#e8558c';
+
+// The mascot: an original pointer character with a face.
+function mascot(color, size) {
+  return `<svg width="${size}" height="${size*1.2}" viewBox="0 0 100 120" style="overflow:visible;filter:drop-shadow(0 ${size/30}px ${size/14}px rgba(0,0,0,.28))">
+    <g class="body"><path d="M10 6 L10 96 L32 76 L46 108 L60 102 L46 71 L76 71 Z" fill="${color}" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+    <g class="eyes"><ellipse cx="21" cy="52" rx="5.2" ry="6.2" fill="#fff"/><ellipse cx="35" cy="52" rx="5.2" ry="6.2" fill="#fff"/>
+      <circle class="pu" cx="22" cy="53" r="2.9" fill="#2a1a12"/><circle class="pu" cx="36" cy="53" r="2.9" fill="#2a1a12"/></g>
+    <path d="M22 64 Q28 69 34 64" stroke="#2a1a12" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+    <ellipse cx="15" cy="62" rx="3.5" ry="2" fill="#fff" opacity=".35"/><ellipse cx="41" cy="62" rx="3.5" ry="2" fill="#fff" opacity=".35"/></g></svg>`;
+}
+$('m1').innerHTML = mascot(ORANGE, 46); $('m2').innerHTML = mascot(PINK, 46);
+$('heroM').innerHTML = mascot(ORANGE, 330); $('endM').innerHTML = mascot(ORANGE, 140);
+$('bars').innerHTML = '<i></i>'.repeat(7);
+
+// Calculator keys
+const KEYS = [['AC','±','%','÷'],['7','8','9','×'],['4','5','6','−'],['1','2','3','+'],['0','.','⌫','=']];
+const keyPos = {};
+const calc = $('calc');
+KEYS.forEach((row, r) => row.forEach((k, c) => {
+  const d = document.createElement('div');
+  d.className = 'key' + (c === 3 ? ' op' : r === 0 ? ' fn' : '');
+  d.textContent = k; d.style.left = (18 + c*60) + 'px'; d.style.top = (162 + r*52) + 'px';
+  d.style.width = d.style.height = '46px'; d.style.fontSize = '19px';
+  calc.appendChild(d); keyPos[k] = { el: d, x: 1250 + 18 + c*60 + 23, y: 190 + 162 + r*52 + 23 };
+}));
+
+const NOTE0 = 'Monday\n\n• Reply to Sam about the venue\n• ';
+const NOTE_TYPED = 'Book the dentist for Thursday\n• Draft slides for the Friday review\n• Pick up the camera from the shop\n• ';
+const LAUNCH = 'Hands is open source today.\nHold ⌘⌥, ask out loud, and Claude does it in the background while you keep working.';
+const ASK1 = 'Work out 12 × 34 in Calculator, and write my launch note in TextEdit.';
+const ASK2 = 'Where do I share this?';
+const USER = { x: 905, y: 452 };
+
+// Orange agent: calculator presses.
+const presses = [['1', 9.9], ['2', 10.45], ['×', 11.0], ['3', 11.55], ['4', 12.1], ['=', 12.65]];
+function calcState(t) {
+  let expr = '', val = '0', last = null;
+  for (const [k, at] of presses) if (t >= at) last = k;
+  const seq = presses.filter(([, at]) => t >= at).map(([k]) => k);
+  if (!seq.length) return { expr: '', val: '0', pressed: null };
+  if (seq.includes('=')) return { expr: '12×34', val: '408', pressed: t < 12.65 + .18 ? '=' : null };
+  const s = seq.join('');
+  const m = s.split('×');
+  return { expr: m.length > 1 ? s : '', val: m[m.length - 1] || m[0], pressed: t - presses[seq.length - 1][1] < .18 ? last : null };
+}
+
+function m1Pos(t) {
+  const start = { x: USER.x + 30, y: USER.y + 40 };
+  if (t < 9.0) return start;
+  // fly to first key, then hop between keys
+  let prev = start, prevT = 9.0;
+  for (const [k, at] of presses) {
+    const p = keyPos[k];
+    if (t < at) { const k2 = eio((t - prevT) / (at - prevT)); return { x: lerp(prev.x, p.x, k2), y: lerp(prev.y, p.y, k2) }; }
+    prev = p; prevT = at + .15;
+  }
+  const share = { x: 1151, y: 131 };
+  if (t < 17.9) return prev;
+  if (t < 18.7) { const k2 = eio((t - 17.9) / .8); return { x: lerp(prev.x, share.x, k2), y: lerp(prev.y, share.y, k2) }; }
+  const noteSpot = { x: 790, y: 420 };
+  if (t < 24.9) return share;
+  if (t < 25.7) { const k2 = eio((t - 24.9) / .8); return { x: lerp(share.x, noteSpot.x, k2), y: lerp(share.y, noteSpot.y, k2) }; }
+  return noteSpot;
+}
+function m2Pos(t) {
+  const start = { x: USER.x + 30, y: USER.y + 40 };
+  const docStart = { x: 120, y: 230 };
+  if (t < 9.0) return start;
+  if (t < 9.9) { const k = eio((t - 9.0) / .9); return { x: lerp(start.x, docStart.x, k), y: lerp(start.y, docStart.y, k) }; }
+  const n = typedLaunch(t);
+  // follow the typing roughly along the lines
+  const col = n % 44, row = Math.floor(n / 44);
+  return { x: docStart.x + col * 9.2, y: docStart.y + row * 26 + 6 };
+}
+const typedLaunch = t => Math.min(LAUNCH.length, Math.max(0, Math.floor((t - 10.0) * 24)));
+
+function setMascot(el, pos, t, scale, press, opacity) {
+  const bob = Math.sin(t * 5.2) * 1.6;
+  el.style.left = (pos.x - 6) + 'px'; el.style.top = (pos.y - 4 + bob) + 'px';
+  el.style.transform = `scale(${scale * (press ? .84 : 1)})`; el.style.transformOrigin = '6px 4px';
+  el.style.opacity = opacity;
+  const blink = (t % 3.1) < .12 ? .15 : 1;
+  el.querySelectorAll('.eyes').forEach(e => { e.style.transformOrigin = '28px 52px'; e.style.transform = `scaleY(${blink})`; });
+}
+
+window.render = (t) => {
+  // ----- hero 0 – 3.8
+  const heroOut = seg(t, 3.1, 3.9);
+  $('hero').style.opacity = 1 - heroOut;
+  $('hero').style.transform = `scale(${1 + .04 * t / 4 + heroOut * .25})`;
+  $('heroM').style.transform = `translateY(${Math.sin(t * 2.2) * 10 - (1 - eo(t / .9)) * 60}px) rotate(${Math.sin(t * 1.4) * 3}deg)`;
+  $('heroM').style.opacity = eo(t / .6);
+  $('heroW').style.opacity = eo((t - .25) / .6); $('heroW').style.transform = `translateY(${(1 - eo((t - .25) / .7)) * 30}px)`;
+  $('heroS').style.opacity = eo((t - .6) / .6); $('heroS').style.transform = `translateY(${(1 - eo((t - .6) / .7)) * 24}px)`;
+  const hb = (t % 3.1) < .12 ? .15 : 1;
+  $('heroM').querySelectorAll('.eyes').forEach(e => { e.style.transformOrigin = '28px 52px'; e.style.transform = `scaleY(${hb})`; });
+
+  // ----- end card 27.2 – 31
+  const endIn = seg(t, 27.0, 27.8);
+  $('end').style.opacity = endIn;
+  $('endM').style.transform = `translateY(${Math.sin(t * 2.2) * 8 + (1 - eo((t - 27.2) / .8)) * 40}px)`;
+  ['endW', 'endS', 'endL'].forEach((id, i) => { const k = eo((t - 27.4 - i * .25) / .6); $(id).style.opacity = k; $(id).style.transform = `translateY(${(1 - k) * 24}px)`; });
+
+  // ----- the Mac, with a slow continuous camera drift
+  const macIn = eo(seg(t, 3.2, 4.2));
+  const drift = seg(t, 3.5, 27);
+  $('macwrap').style.opacity = macIn * (1 - seg(t, 26.8, 27.5));
+  $('mac').style.transform = `perspective(2400px) rotateX(${lerp(4, 1, drift)}deg) rotateY(${lerp(-3, 2, drift)}deg) scale(${lerp(1.05, 1.22, macIn) * lerp(1, 1.04, drift)})`;
+
+  // user's note keeps growing: they keep working the whole time
+  const userTyped = Math.min(NOTE_TYPED.length, Math.max(0, Math.floor((t - 4.6) * 6.5)));
+  let note = NOTE0 + NOTE_TYPED.slice(0, userTyped);
+  const append = t > 25.9 ? '\n\n12 × 34 = 408'.slice(0, Math.floor((t - 25.9) * 30)) : '';
+  $('notedoc').innerHTML = escapeHTML(note) + (t < 25.9 ? '<span class="caret" style="opacity:' + ((t * 1.8) % 1 < .55 ? 1 : 0) + '"></span>' : '') + '<span style="color:' + ORANGE + ';font-weight:600">' + escapeHTML(append) + '</span>';
+
+  // the user's pointer never moves
+  $('userptr').style.left = USER.x + 'px'; $('userptr').style.top = USER.y + 'px';
+
+  // TextEdit: written by the pink agent
+  const tn = typedLaunch(t);
+  $('tedoc').innerHTML = escapeHTML(LAUNCH.slice(0, tn)) + (tn > 0 && tn < LAUNCH.length ? '<span class="caret" style="background:' + PINK + '"></span>' : '');
+
+  // Calculator
+  const cs = calcState(t);
+  $('cexpr').textContent = cs.expr; $('cval').textContent = cs.val;
+  for (const k in keyPos) keyPos[k].el.style.filter = cs.pressed === k ? 'brightness(1.6)' : 'none';
+
+  // ----- bubble
+  let bOp = 0, status = 'Listening', btext = '', listening = false;
+  if (t >= 4.0 && t < 8.6) {
+    bOp = eo((t - 4.0) / .3) * (1 - seg(t, 8.2, 8.6));
+    const words = ASK1.split(' '); const n = Math.floor(seg(t, 4.4, 7.4) * words.length + .001);
+    btext = words.slice(0, n).join(' ');
+    listening = t < 7.6; status = listening ? 'Listening' : 'Thinking';
+  } else if (t >= 16.7 && t < 22.6) {
+    bOp = eo((t - 16.7) / .3) * (1 - seg(t, 22.2, 22.6));
+    if (t < 18.3) { const words = ASK2.split(' '); btext = words.slice(0, Math.floor(seg(t, 16.9, 17.8) * words.length + .001)).join(' '); listening = t < 17.9; status = listening ? 'Listening' : 'Thinking'; }
+    else { status = 'Hands'; btext = 'Share is up here, top right.'; }
+  }
+  const bub = $('bubble');
+  bub.style.opacity = bOp; bub.style.left = (USER.x + 34) + 'px'; bub.style.top = (USER.y + 30) + 'px';
+  bub.style.transform = `scale(${lerp(.92, 1, eo(bOp))})`; bub.style.transformOrigin = '0 0';
+  $('bstatus').textContent = status; $('btext').textContent = btext; $('btext').style.display = btext ? 'block' : 'none';
+  $('bars').style.display = listening ? 'flex' : 'none'; $('spark').style.display = listening ? 'none' : 'block';
+  [...$('bars').children].forEach((b, i) => {
+    const center = 1 - Math.abs(i - 3) / 5;
+    b.style.height = (3 + 15 * center * Math.abs(Math.sin(t * 8.3 + i * 1.7) * Math.sin(t * 2.9 + i * .6))) + 'px';
+  });
+
+  // ----- agents
+  const aIn = eo(seg(t, 8.6, 9.1));
+  const p1 = m1Pos(t), p2 = m2Pos(t);
+  const pressing = presses.some(([, at]) => t >= at && t < at + .14) || (t >= 18.7 && t < 18.84) || (t >= 25.7 && t < 25.84);
+  setMascot($('m1'), p1, t, lerp(.3, 1, aIn), pressing, aIn * (1 - seg(t, 26.5, 27)));
+  setMascot($('m2'), p2, t + 1.3, lerp(.3, 1, aIn), false, aIn * (1 - seg(t, 16.0, 16.6)));
+
+  const pill = (el, pos, text, color, op) => {
+    el.textContent = text; el.style.opacity = op; el.style.left = (pos.x > 1380 ? pos.x - 150 : pos.x + 34) + 'px'; el.style.top = (pos.y + 46) + 'px';
+    el.style.color = color;
+  };
+  const calcText = t < 12.8 ? 'Calculator · 12 × 34' : '408 ✓';
+  pill($('p1'), p1, t < 17.9 ? calcText : t < 24.9 ? 'Showing you' : 'Writing it down', ORANGE, aIn * (t < 16.0 || t > 17.6 ? 1 : 0) * (1 - seg(t, 26.4, 26.8)) * (t > 22.6 && t < 24.6 ? 0 : 1));
+  pill($('p2'), p2, tn < LAUNCH.length ? 'TextEdit · launch note' : 'Done ✓', PINK, aIn * (1 - seg(t, 16.0, 16.6)));
+
+  // click ripple
+  let rp = null, rt = 0;
+  for (const [k, at] of presses) if (t >= at && t < at + .45) { rp = keyPos[k]; rt = (t - at) / .45; }
+  if (t >= 18.7 && t < 19.15) { rp = { x: 1151, y: 131 }; rt = (t - 18.7) / .45; }
+  const rip = $('ripple');
+  if (rp) { const r = 10 + rt * 26; rip.style.display = 'block'; rip.style.left = (rp.x - r) + 'px'; rip.style.top = (rp.y - r) + 'px'; rip.style.width = rip.style.height = 2 * r + 'px'; rip.style.opacity = 1 - rt; }
+  else rip.style.display = 'none';
+
+  // ----- drawing (show me)
+  const inkOp = 1 - seg(t, 22.2, 22.6);
+  const cx = 1151, cy = 131, rx = 30, ry = 22;
+  let d = '';
+  const sweep = Math.PI * 2 + .5;
+  const cp = seg(t, 18.8, 19.5);
+  for (let i = 0; i <= 60 * cp; i++) { const a = -2.4 + sweep * i / 60; const w = 1 + .04 * Math.sin(a * 3); d += (i ? 'L' : 'M') + (cx + rx * w * Math.cos(a)).toFixed(1) + ' ' + (cy + ry * w * Math.sin(a)).toFixed(1); }
+  $('circ').setAttribute('d', t > 18.8 ? d : ''); $('circ').style.opacity = inkOp;
+  const ap = seg(t, 19.4, 20.0);
+  const A = { x: 1035, y: 290 }, B = { x: 1128, y: 160 }, C = { x: 1060, y: 205 };
+  let ad = '';
+  if (ap > 0) {
+    const pts = []; for (let i = 0; i <= 30 * ap; i++) { const u = i / 30; pts.push([(1-u)*(1-u)*A.x + 2*(1-u)*u*C.x + u*u*B.x, (1-u)*(1-u)*A.y + 2*(1-u)*u*C.y + u*u*B.y]); }
+    ad = 'M' + pts.map(p => p.map(v => v.toFixed(1)).join(' ')).join('L');
+    if (ap >= 1) ad += ` M${B.x - 16} ${B.y + 2} L${B.x} ${B.y} L${B.x - 3} ${B.y + 16}`;
+  }
+  $('arrow').setAttribute('d', ad); $('arrow').style.opacity = inkOp;
+
+  // ----- Claude Code using Hands
+  const term = $('term');
+  const tIn = eo(seg(t, 22.8, 23.3)) * (1 - seg(t, 26.6, 27.0));
+  term.style.opacity = tIn; term.style.left = '70px'; term.style.top = '585px'; term.style.width = '760px';
+  term.style.transform = `translateY(${(1 - tIn) * 30}px)`;
+  const L = [
+    [23.2, '<span class="p">›</span> claude'],
+    [23.6, '<span class="p">›</span> Put the calculator result in my note'],
+    [24.3, '<span class="p">⏺</span> hands_look <span class="m">(app: "Calculator")</span>'],
+    [25.0, '<span class="p">⏺</span> hands_act <span class="m">(app: "Notes", type: "12 × 34 = 408")</span>'],
+    [26.1, '<span class="m">  Done, without touching your cursor.</span>'],
+  ];
+  term.innerHTML = L.filter(([at]) => t >= at).map(([, s]) => `<div>${s}</div>`).join('');
+
+  // ----- captions
+  const caps = [
+    [4.3, 8.6, 'Hold ⌘⌥ and ask.'],
+    [9.3, 16.4, 'Agents work in the background. Your cursor never moves.'],
+    [17.0, 22.5, 'Or ask where something is. Hands shows you.'],
+    [23.1, 26.6, 'Claude Code can use Hands too.'],
+  ];
+  const cap = caps.find(([a, b]) => t >= a && t < b);
+  const capEl = $('caption');
+  if (cap) { const k = eo((t - cap[0]) / .35) * (1 - seg(t, cap[1] - .35, cap[1])); capEl.textContent = cap[2]; capEl.style.opacity = k; capEl.style.transform = `translateX(-50%) translateY(${(1 - k) * 14}px)`; }
+  else capEl.style.opacity = 0;
+};
+
+function escapeHTML(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+document.fonts.ready.then(() => { window.render(0); window.ready = true; });
+</script>
+</body>
+</html>
