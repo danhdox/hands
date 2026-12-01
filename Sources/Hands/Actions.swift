@@ -69,10 +69,8 @@ enum ActionRunner {
             if r != .success { try typeText(action.text ?? "", into: item.element, at: nil, ctx: ctx) }
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
-            guard inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) else {
-                throw HandsError.message("That app's active window isn't this one, so the key could go to the wrong window. Use a menu or a button instead.")
-            }
-            try pressKeys(action.keys ?? "", pid: ctx.pid)
+            // With an element, the key goes to that field; otherwise to whatever has focus in the agent's window.
+            try withKeyboard(ctx, focusing: item?.element) { try pressKeys(action.keys ?? "", pid: ctx.pid) }
             return "pressed \(action.keys ?? "")"
         case "menu":
             try chooseMenu(action.text ?? "", pid: ctx.pid)
@@ -153,42 +151,69 @@ enum ActionRunner {
         }
         if let target {
             if isSecure(target) { throw HandsError.message("That's a password field. Please type it yourself.") }
-            let focus = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             let before = AXSnapshot.string(target, kAXValueAttribute as String) ?? ""
-            let changed = { (AXSnapshot.string(target, kAXValueAttribute as String) ?? "") != before }
+            // Web pages apply accessibility edits a moment later, so wait for the change before trying
+            // anything else; otherwise the text can arrive twice.
+            let applied = { () -> Bool in
+                for _ in 0..<10 { usleep(80_000); if (AXSnapshot.string(target, kAXValueAttribute as String) ?? "") != before { return true } }
+                return false
+            }
             // 1. Insert at the caret, like dictation does.
             let insert = AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, text as CFString)
-            if insert == .success { usleep(120_000); if changed() { return } }
-            // 2. Put the caret at the end, then insert there.
-            var end = CFRange(location: (before as NSString).length, length: 0)
-            if let range = AXValueCreate(.cfRange, &end) {
-                AXUIElementSetAttributeValue(target, kAXSelectedTextRangeAttribute as CFString, range)
-                if AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
-                    usleep(120_000); if changed() { return }
+            if insert == .success, applied() { return }
+            // 2. Fields that only take a whole value: set it, but only when that can't duplicate anything.
+            if insert != .success, before.isEmpty,
+               AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, text as CFString) == .success, applied() { return }
+        }
+        try withKeyboard(ctx, focusing: target) {
+            let utf16 = Array(text.utf16)
+            var index = 0
+            while index < utf16.count {
+                let chunk = Array(utf16[index..<min(index + 16, utf16.count)])
+                for keyDown in [true, false] {
+                    let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+                    chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+                    e?.postToPid(ctx.pid)
                 }
+                usleep(12_000)
+                index += 16
             }
-            // 3. Set the whole value (empty fields, or fields that only take a full value).
-            let whole = before.isEmpty || before == text ? text : before + text
-            let set = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, whole as CFString)
-            if set == .success { usleep(120_000); if changed() { return } }
-            NSLog("Hands type: focus=%d insert=%d set=%d (no change)", focus.rawValue, insert.rawValue, set.rawValue)
         }
-        // Keystrokes go to the app's active window, so only send them when that's the target window.
+    }
+
+    /// Keystrokes go to an app's main window. If the agent's window isn't it, quietly make it the main
+    /// window (the app stays behind the user's work, nothing comes forward), send the keys to that app
+    /// alone, then hand the main window back. Refuses if the keys could land anywhere else.
+    static func withKeyboard(_ ctx: ActionContext, focusing target: AXUIElement?, _ body: () throws -> Void) throws {
+        var restore: AXUIElement?
+        let mismatch = !inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx)
+        // Never move focus inside the app the user is working in: that would change their screen.
+        if mismatch, NSRunningApplication(processIdentifier: ctx.pid)?.isActive == true {
+            throw HandsError.message("You're using that app in another window right now, so I'll wait rather than take its focus.")
+        }
+        if mismatch, let id = ctx.windowID,
+           let ours = AXSnapshot.axWindow(pid: ctx.pid, windowID: id) {
+            restore = AXSnapshot.focusedWindow(pid: ctx.pid)
+            AXUIElementSetAttributeValue(ours, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(ours, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            usleep(150_000)
+        }
+        defer {
+            if let restore {
+                usleep(150_000)
+                AXUIElementSetAttributeValue(restore, kAXMainAttribute as CFString, kCFBooleanTrue)
+                AXUIElementSetAttributeValue(restore, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+        }
+        if let target { AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(80_000) }
         guard inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) else {
-            throw HandsError.message("That app is busy in another window, so I won't type from the background. Try again with the window in front.")
+            throw HandsError.message("That app wouldn't let this window take its keyboard focus from the background, so I didn't type.")
         }
-        let utf16 = Array(text.utf16)
-        var index = 0
-        while index < utf16.count {
-            let chunk = Array(utf16[index..<min(index + 16, utf16.count)])
-            for keyDown in [true, false] {
-                let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
-                chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
-                e?.postToPid(ctx.pid)
-            }
-            usleep(12_000)
-            index += 16
+        if let target, let focused = AXSnapshot.focusedElement(pid: ctx.pid), !CFEqual(focused, target) {
+            throw HandsError.message("I couldn't put the cursor in that field from the background, so I didn't type.")
         }
+        try body()
     }
 
     static func pressKeys(_ combo: String, pid: pid_t) throws {

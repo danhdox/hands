@@ -39,7 +39,9 @@ enum AXSnapshot {
             b.storeBytes(of: Int32(0), toByteOffset: 4, as: Int32.self)
             b.storeBytes(of: Int32(0x636f_636f), toByteOffset: 8, as: Int32.self)   // 'coco'
         }
-        for elementID: UInt64 in 0..<2000 {
+        let deadline = Date().addingTimeInterval(2.5)
+        for elementID: UInt64 in 0..<200_000 where elementID % 512 != 0 || Date() < deadline {
+            if Date() >= deadline { break }
             token.withUnsafeMutableBytes { $0.storeBytes(of: elementID, toByteOffset: 12, as: UInt64.self) }
             guard let el = _AXUIElementCreateWithRemoteToken(token as CFData)?.takeRetainedValue() else { continue }
             if cgWindowID(of: el) == windowID, (attribute(el, kAXRoleAttribute) as String?) == (kAXWindowRole as String) { return el }
@@ -136,6 +138,10 @@ enum AXSnapshot {
     /// The element with keyboard focus inside an app, even when the app is in the background.
     static func focusedElement(pid: pid_t) -> AXUIElement? {
         attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)
+    }
+
+    static func focusedWindow(pid: pid_t) -> AXUIElement? {
+        attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
     }
 
     /// The app's focused window frame, if it reports one.
