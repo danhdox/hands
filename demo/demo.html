@@ -12,7 +12,9 @@
   /* Hero and end card */
   #hero { background: radial-gradient(700px 520px at 27% 48%, rgba(255,122,61,.10), transparent 70%), radial-gradient(1400px 900px at 50% 40%, #ffffff, #f4f4f6); }
   #end { background: radial-gradient(600px 420px at 50% 30%, rgba(255,122,61,.10), transparent 70%), radial-gradient(1400px 900px at 50% 40%, #ffffff, #f4f4f6); }
-  .word { position: absolute; font-weight: 700; letter-spacing: -4px; background: linear-gradient(100deg, #1d1d1f 42%, #8a8a90 50%, #1d1d1f 58%); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: 12px; }
+  .word { position: absolute; font-weight: 700; letter-spacing: -0.035em; color: #1d1d1f; line-height: 1; }
+  .word .mask { display: inline-block; overflow: hidden; padding: 0 .02em .12em; vertical-align: top; }
+  .word .ch { display: inline-block; will-change: transform; }
   .sub { position: absolute; font-weight: 500; color: #6e6e73; letter-spacing: -.5px; }
 
   /* The Mac */
@@ -50,7 +52,7 @@
   /* Glass bubble */
   .glass { position: absolute; background: rgba(255,255,255,.55); backdrop-filter: blur(26px) saturate(1.6);
            border: 1px solid rgba(255,255,255,.7); box-shadow: 0 10px 34px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.8); }
-  #bubble { border-radius: 22px; padding: 12px 18px 14px; width: 360px; }
+  #bubble { border-radius: 22px; padding: 12px 18px 14px; width: 266px; }
   #bubble .head { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: #6b6b6b; height: 18px; }
   #bubble .text { font-size: 19px; line-height: 1.35; margin-top: 4px; color: #1d1d1f; }
   .bars { display: flex; gap: 2.5px; align-items: center; height: 18px; }
@@ -58,12 +60,17 @@
 
   .pill { position: absolute; border-radius: 14px; padding: 6px 12px; font-size: 16px; font-weight: 600; white-space: nowrap; }
 
-  #caption { position: absolute; left: 50%; top: 985px; transform: translateX(-50%); font-size: 23px; font-weight: 600; letter-spacing: -.2px; box-shadow: 0 8px 30px rgba(0,0,0,.08);
+  .caption { position: absolute; left: 50%; top: 985px; font-size: 23px; font-weight: 600; letter-spacing: -.2px; box-shadow: 0 8px 30px rgba(0,0,0,.08);
              padding: 12px 24px; border-radius: 24px; color: #1d1d1f; white-space: nowrap; }
 
   #term { position: absolute; border-radius: 18px; background: rgba(28,27,26,.92); color: #e8e4dd; font: 18px/1.6 "SF Mono", Menlo, monospace;
           padding: 18px 24px; box-shadow: 0 30px 80px rgba(0,0,0,.35); }
   #term .p { color: #ff7a3d; } #term .m { color: #8f8a82; }
+  #term div { opacity: 0; }
+  .ptr { position: absolute; left: 0; top: 0; transform-origin: 2px 2px; opacity: 0; }
+  .bars i { height: 18px; transform-origin: 50% 50%; }
+  #bubble, .pill, #ripple, #term, .caption, #end, #macwrap { opacity: 0; }
+  #ripple { left: -18px; top: -18px; width: 36px; height: 36px; }
 </style>
 </head>
 <body>
@@ -71,7 +78,7 @@
 <div id="macwrap" class="layer">
   <div id="mac">
     <div class="menubar"><b>Notes</b><span>File</span><span>Edit</span><span>Format</span><span>View</span><span>Window</span>
-      <div class="right"><svg width="16" height="16" viewBox="0 0 100 120"><path d="M10 6 L10 96 L32 76 L46 108 L60 102 L46 71 L76 71 Z" fill="#000"/></svg><span>Mon 9:41</span></div></div>
+      <div class="right"><span>Mon 9:41</span></div></div>
 
     <div id="textedit" class="win" style="left:70px;top:150px;width:470px;height:400px">
       <div class="titlebar"><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="ttl">Launch note</div></div>
@@ -85,276 +92,373 @@
 
     <div id="notes" class="win active" style="left:560px;top:110px;width:640px;height:560px">
       <div class="titlebar"><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="ttl">Monday</div>
-        <svg id="share" style="position:absolute;right:22px;top:9px" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6b6b6b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+        <svg style="position:absolute;right:22px;top:9px" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6b6b6b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
       </div>
       <div class="doc" id="notedoc"></div>
     </div>
 
-    <svg id="ink" class="layer" width="1600" height="1000" style="position:absolute;left:0;top:0;overflow:visible">
+    <svg id="ink" width="1600" height="1000" style="position:absolute;left:0;top:0;overflow:visible">
       <path id="circ" fill="none" stroke="#0a84ff" stroke-width="4" stroke-linecap="round"/>
       <path id="arrow" fill="none" stroke="#0a84ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
 
-    <div id="term"></div>
+    <div id="term" style="left:70px;top:600px;width:760px">
+      <div><span class="p">›</span> claude</div>
+      <div><span class="p">›</span> Put the calculator result in my note</div>
+      <div><span class="p">⏺</span> hands_look <span class="m">(app: "Calculator")</span></div>
+      <div><span class="p">⏺</span> hands_act <span class="m">(app: "Notes", type: "12 × 34 = 408")</span></div>
+      <div><span class="m">  Done, without touching your cursor.</span></div>
+    </div>
 
-    <!-- the user's own pointer -->
-    <svg id="userptr" style="position:absolute" width="26" height="32" viewBox="0 0 100 120"><path d="M10 6 L10 96 L32 76 L46 108 L60 102 L46 71 L76 71 Z" fill="#111" stroke="#fff" stroke-width="7" stroke-linejoin="round"/></svg>
+    <!-- the user's own pointer: it never moves -->
+    <svg id="userptr" style="position:absolute;left:905px;top:452px" width="26" height="32" viewBox="0 0 100 120"><path d="M10 6 L10 96 L32 76 L46 108 L60 102 L46 71 L76 71 Z" fill="#111" stroke="#fff" stroke-width="7" stroke-linejoin="round"/></svg>
 
-    <div id="bubble" class="glass"><div class="head"><div class="bars" id="bars"></div><svg id="spark" width="14" height="14" viewBox="0 0 24 24"><path d="M12 1 C13 8 16 11 23 12 C16 13 13 16 12 23 C11 16 8 13 1 12 C8 11 11 8 12 1Z" fill="#0a84ff"/></svg><span id="bstatus">Listening</span></div><div class="text" id="btext"></div></div>
+    <div id="bubble" class="glass" style="left:972px;top:486px">
+      <div class="head"><div id="hl" style="display:flex;align-items:center;gap:7px"><div class="bars" id="bars"></div><span>Listening</span></div>
+        <div id="ht" style="display:flex;align-items:center;gap:7px;position:absolute;opacity:0"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M12 1 C13 8 16 11 23 12 C16 13 13 16 12 23 C11 16 8 13 1 12 C8 11 11 8 12 1Z" fill="#0a84ff"/></svg><span id="htl">Thinking</span></div></div>
+      <div class="text" id="btext"></div>
+    </div>
 
-    <div id="m1" style="position:absolute"></div>
-    <div id="m2" style="position:absolute"></div>
-    <div id="p1" class="pill glass"></div>
-    <div id="p2" class="pill glass"></div>
-    <div id="ripple" style="position:absolute;border-radius:50%;border:2px solid #0a84ff;box-shadow:0 0 12px rgba(10,132,255,.4)"></div>
+    <div id="m1" class="ptr"></div>
+    <div id="m2" class="ptr"></div>
+    <div id="m0" class="ptr"></div>
+    <div id="marker" style="position:absolute;width:30px;height:36px;left:0;top:0;visibility:hidden"></div>
+    <div id="p1" class="pill glass" style="left:0;top:0"></div>
+    <div id="p2" class="pill glass" style="left:0;top:0"></div>
+    <div id="ripple" style="position:absolute;border-radius:50%;border:2px solid #0a84ff"></div>
   </div>
-  <div id="caption" class="glass"></div>
+  <div class="caption glass" id="c0">Hold ⌘⌥ and ask.</div>
+  <div class="caption glass" id="c1">Agents work in the background. Your cursor never moves.</div>
+  <div class="caption glass" id="c2">Or ask where something is. Hands shows you.</div>
+  <div class="caption glass" id="c3">Claude Code can use Hands too.</div>
 </div>
 
 <div id="hero" class="layer">
-  <div id="heroM" style="position:absolute;left:380px;top:330px"></div>
-  <div class="word" id="heroW" style="left:760px;top:330px;font-size:190px">Hands</div>
-  <div class="sub" id="heroS" style="left:772px;top:560px;font-size:50px">Claude's hands on your Mac.</div>
+  <div class="word" id="heroW" style="left:760px;top:360px;font-size:180px">Hands</div>
+  <div class="sub" id="heroS" style="left:772px;top:575px;font-size:50px">Claude's hands on your Mac.</div>
 </div>
 
 <div id="end" class="layer">
-  <div id="endM" style="position:absolute;left:905px;top:230px"></div>
-  <div class="word" style="left:0;right:0;text-align:center;top:440px;font-size:130px" id="endW">Hands</div>
+  <div class="word" style="left:0;right:0;text-align:center;top:450px;font-size:124px" id="endW">Hands</div>
   <div class="sub" style="left:0;right:0;text-align:center;top:610px;font-size:38px" id="endS">Open source. Talk or type, and Claude works in the background.</div>
-  <div class="sub" style="left:0;right:0;text-align:center;top:690px;font-size:34px;color:#ff7a3d;font-weight:600" id="endL">github.com/danhdox/hands</div>
+  <div class="sub" style="left:0;right:0;text-align:center;top:690px;font-size:34px;color:#e8591a;font-weight:600" id="endL">github.com/danhdox/hands</div>
 </div>
 
-<script>
-const clamp = x => Math.max(0, Math.min(1, x));
-const eo = x => 1 - Math.pow(1 - clamp(x), 4);
-const eio = x => { x = clamp(x); return x < .5 ? 8*x*x*x*x : 1 - Math.pow(-2*x + 2, 4)/2; };
-const lerp = (a, b, k) => a + (b - a) * k;
-const seg = (t, a, b) => clamp((t - a) / (b - a));
-const $ = id => document.getElementById(id);
-const ORANGE = '#ff7a3d', BLUE = '#0a84ff', PINK = '#ff375f';
+<!-- the Hands pointer outside the Mac: title shot, handover, end shot -->
+<div id="hp" class="ptr"></div>
 
-// The mascot: an original pointer character with a face.
-// The Hands pointer: a clean geometric arrow with a soft gradient, white edge and coloured glow.
-let gid = 0;
-function mascot(color, size) {
-  const id = 'g' + (gid++);
-  return `<svg width="${size}" height="${size * 1.2}" viewBox="0 0 30 36" style="overflow:visible">
-    <defs><linearGradient id="${id}" x1="0" y1="0" x2=".7" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".78"/><stop offset="1" stop-color="${color}"/></linearGradient></defs>
+<script type="importmap">{ "imports": { "gsap": "./node_modules/gsap/index.js" } }</script>
+<script type="module">
+import { gsap } from "gsap";
+
+// Video, not a live page: nothing advances on its own clock. render(t) seeks one paused timeline.
+gsap.ticker.remove(gsap.updateRoot);
+gsap.ticker.lagSmoothing(0);
+
+const $ = id => document.getElementById(id);
+const lerp = (a, b, k) => a + (b - a) * k;
+const ORANGE = '#ff7a3d', BLUE = '#0a84ff', PINK = '#ff375f';
+const HERO_SIZE = 300;
+
+let gradientId = 0;
+function pointer(color, size) {
+  const id = 'pg' + (gradientId++);
+  return `<svg width="${size}" height="${size * 1.2}" viewBox="0 0 30 36" style="overflow:visible;display:block">
+    <defs><linearGradient id="${id}" x1="0" y1="0" x2=".7" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".8"/><stop offset="1" stop-color="${color}"/></linearGradient></defs>
     <path d="M2 2 L24.7 21.3 L17.1 25.2 L10.3 19.6 L10.3 28.4 L2 32 Z" fill="url(#${id})" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"
-      style="filter: drop-shadow(0 1.2px 1.6px rgba(0,0,0,.28)) drop-shadow(0 0 5px ${color}66)"/></svg>`;
+      style="filter: drop-shadow(0 1.2px 1.6px rgba(0,0,0,.26)) drop-shadow(0 3px 7px rgba(0,0,0,.14))"/></svg>`;
 }
-$('m1').innerHTML = mascot(BLUE, 30); $('m2').innerHTML = mascot(PINK, 30);
-$('heroM').innerHTML = mascot(ORANGE, 300); $('endM').innerHTML = mascot(ORANGE, 120);
+$('hp').innerHTML = pointer(ORANGE, HERO_SIZE);
+$('hp').style.transformOrigin = '0 0';
+gsap.set('.caption', { xPercent: -50, y: 14 });
+gsap.set(['#ripple', '#heroW', '#heroS'], { x: 0, y: 0 });   // explicit start transforms, so seeking back lands on the same state
+$('m0').innerHTML = pointer(ORANGE, 30);
+$('m1').innerHTML = pointer(BLUE, 30);
+$('m2').innerHTML = pointer(PINK, 30);
 $('bars').innerHTML = '<i></i>'.repeat(7);
+
+// Split titles into masked characters (fonts are system fonts, already available).
+function splitChars(el) {
+  el.innerHTML = [...el.textContent].map(c => `<span class="mask"><span class="ch">${c}</span></span>`).join('');
+  return el.querySelectorAll('.ch');
+}
+const heroChars = splitChars($('heroW'));
+const endChars = splitChars($('endW'));
 
 // Calculator keys
 const KEYS = [['AC','±','%','÷'],['7','8','9','×'],['4','5','6','−'],['1','2','3','+'],['0','.','⌫','=']];
 const keyPos = {};
-const calc = $('calc');
 KEYS.forEach((row, r) => row.forEach((k, c) => {
   const d = document.createElement('div');
   d.className = 'key' + (c === 3 ? ' op' : r === 0 ? ' fn' : '');
-  d.textContent = k; d.style.left = (18 + c*60) + 'px'; d.style.top = (162 + r*52) + 'px';
+  d.textContent = k; d.style.left = (18 + c * 60) + 'px'; d.style.top = (162 + r * 52) + 'px';
   d.style.width = d.style.height = '46px'; d.style.fontSize = '19px';
-  calc.appendChild(d); keyPos[k] = { el: d, x: 1250 + 18 + c*60 + 23, y: 190 + 162 + r*52 + 23 };
+  $('calc').appendChild(d); keyPos[k] = { el: d, x: 1250 + 18 + c * 60 + 23, y: 190 + 162 + r * 52 + 23 };
 }));
 
 const NOTE0 = 'Monday\n\n• Reply to Sam about the venue\n• ';
 const NOTE_TYPED = 'Book the dentist for Thursday\n• Draft slides for the Friday review\n• Pick up the camera from the shop\n• ';
+const APPEND = '\n\n12 × 34 = 408';
 const LAUNCH = 'Hands is open source today.\nHold ⌘⌥, ask out loud, and Claude does it in the background while you keep working.';
-const ASK1 = 'Work out 12 × 34 in Calculator, and write my launch note in TextEdit.';
-const ASK2 = 'Where do I share this?';
-const USER = { x: 905, y: 452 };
+const ASK1 = 'Work out 12 × 34 in Calculator, and write my launch note in TextEdit.'.split(' ');
+const ASK2 = 'Where do I share this?'.split(' ');
+const HOME = { x: 937, y: 480 };       // where Hands rests, just below-right of the user's pointer, beside its bubble
+const SHARE = { x: 1151, y: 131 };
+const NOTE_SPOT = { x: 790, y: 420 };
+const MERGE = { x: 700, y: 560 };   // clear of the user's pointer
+const SHARE_PARK = { x: 1167, y: 148 };   // pointer rests just below-right of the share icon, never on it
+const DOC = { x: 120, y: 230 };
+const PRESSES = [['1', 9.9], ['2', 10.45], ['×', 11.0], ['3', 11.55], ['4', 12.1], ['=', 12.65]];
 
-// Orange agent: calculator presses.
-const presses = [['1', 9.9], ['2', 10.45], ['×', 11.0], ['3', 11.55], ['4', 12.1], ['=', 12.65]];
-function calcState(t) {
-  let expr = '', val = '0', last = null;
-  for (const [k, at] of presses) if (t >= at) last = k;
-  const seq = presses.filter(([, at]) => t >= at).map(([k]) => k);
-  if (!seq.length) return { expr: '', val: '0', pressed: null };
-  if (seq.includes('=')) return { expr: '12×34', val: '408', pressed: t < 12.65 + .18 ? '=' : null };
-  const s = seq.join('');
-  const m = s.split('×');
-  return { expr: m.length > 1 ? s : '', val: m[m.length - 1] || m[0], pressed: t - presses[seq.length - 1][1] < .18 ? last : null };
+// Everything the timeline drives that isn't a plain DOM transform lives in this state object.
+const S = {
+  hand: 0,          // 0 = hero pose, 1 = resting by the user's pointer (handover in)
+  out: 0,           // 0 = merge point in the Mac, 1 = end-card pose (handover out)
+  m0: { x: HOME.x, y: HOME.y, o: 0, s: 1, r: 0 },
+  m1: { x: HOME.x, y: HOME.y, o: 0, s: 1, r: 0 },
+  m2: { x: HOME.x, y: HOME.y, o: 0, s: 1, r: 0 },
+  note: 0, te: 0, app: 0, ask1: 0, ask2: 0, wave: 0,
+};
+// Words on screen are a pure function of time (strings never go through tweens).
+const P2_DONE = 10.0 + LAUNCH.length / 24 + 0.2;
+const p1Text = t => t < 12.85 ? 'Calculator · 12 × 34' : t < 18.0 ? '408 ✓' : t < 24.8 ? 'Showing you' : 'Writing it down';
+const p2Text = t => t < P2_DONE ? 'TextEdit · launch note' : 'Done ✓';
+
+const tl = gsap.timeline({ paused: true, defaults: { ease: 'power3.out' } });
+tl.addLabel('intro', 0).addLabel('toDesk', 2.4).addLabel('ask', 3.6).addLabel('split', 8.2)
+  .addLabel('work', 9.0).addLabel('show', 16.6).addLabel('code', 22.6).addLabel('outro', 26.4);
+
+// ---- intro: the Hands pointer arrives, the title rises out of its mask
+tl.fromTo('#hp', { opacity: 0 }, { opacity: 1, duration: 0.5, ease: 'power2.out' }, 'intro')
+  .fromTo(S, { hand: -0.12 }, { hand: 0, duration: 0.9, ease: 'expo.out' }, 'intro')
+  .from(heroChars, { yPercent: 105, duration: 0.7, stagger: 0.05 }, 'intro+=0.25')
+  .from('#heroS', { y: 18, opacity: 0, duration: 0.6 }, 'intro+=0.7');
+
+// ---- toDesk: title leaves first, the pointer flies into the Mac, the Mac settles in
+tl.to(['#heroW', '#heroS'], { opacity: 0, y: -12, duration: 0.35, ease: 'power2.in' }, 'toDesk')
+  .to('#hero', { opacity: 0, duration: 0.6, ease: 'power2.inOut' }, 'toDesk+=0.2')
+  .fromTo('#macwrap', { opacity: 0 }, { opacity: 1, duration: 0.8, ease: 'power2.out' }, 'toDesk+=0.2')
+  .fromTo('#mac', { scale: 1.15, rotationX: 3, rotationY: -1.5, transformPerspective: 2400 },
+          { scale: 1.2, duration: 1.0 }, 'toDesk+=0.2')
+  .to(S, { hand: 1, duration: 1.0, ease: 'power2.inOut' }, 'toDesk+=0.1')
+  .set('#hp', { opacity: 0 }, 'ask')
+  .set(S.m0, { o: 1 }, 'ask');
+
+// gentle camera drift for the whole desk section
+tl.to('#mac', { scale: 1.24, rotationX: 1, rotationY: 1.5, duration: 23, ease: 'sine.inOut' }, 'ask');
+
+// ---- you keep working: steady typing in Notes for the whole film
+tl.to(S, { note: NOTE_TYPED.length, duration: NOTE_TYPED.length / 6.5, ease: 'none' }, 'ask+=1.0');
+
+// ---- ask: bubble, streaming words, listening -> thinking
+tl.fromTo('#bubble', { opacity: 0, scale: 0.94, transformOrigin: '0 0' }, { opacity: 1, scale: 1, duration: 0.3 }, 'ask+=0.4')
+  .to('#c0', { opacity: 1, y: 0, duration: 0.35 }, 'ask+=0.7')
+  .to(S, { ask1: ASK1.length, duration: 3.0, ease: 'none' }, 'ask+=0.8')
+  .to(S, { wave: 1, duration: 3.6, ease: 'none' }, 'ask+=0.4')
+  .to('#hl', { opacity: 0, duration: 0.2, ease: 'power2.in' }, 7.6)
+  .to('#ht', { opacity: 1, duration: 0.2, ease: 'power2.out' }, 7.7)
+  .to('#bubble', { opacity: 0, scale: 0.97, duration: 0.25, ease: 'power2.in' }, 8.25)
+  .to('#c0', { opacity: 0, duration: 0.25, ease: 'power2.in' }, 8.35);
+
+// ---- split: Hands becomes two agents, each curving away to its window
+tl.to(S.m0, { o: 0, s: 0.8, duration: 0.18, ease: 'power2.in' }, 'split')
+  .fromTo([S.m1, S.m2], { o: 0, s: 0.7 }, { o: 1, s: 1, duration: 0.25, ease: 'power2.out', immediateRender: false }, 'split');
+
+/** A pointer travel along a quadratic curve (through `via`, or a gentle default bow), facing its
+ *  direction of travel on the way and settling upright on arrival. */
+function travel(p, from, to, at, dur, { via, ease = 'power2.inOut' } = {}) {
+  const dx = to.x - from.x, dy = to.y - from.y, dist = Math.hypot(dx, dy) || 1;
+  const bow = Math.min(60, dist * 0.18);
+  const c = via || { x: (from.x + to.x) / 2 + (dy / dist) * bow, y: (from.y + to.y) / 2 - (dx / dist) * bow };
+  const u = { v: 0 };
+  tl.fromTo(u, { v: 0 }, { v: 1, duration: dur, ease, immediateRender: false, onUpdate() {
+    const k = u.v, m = 1 - k;
+    p.x = m * m * from.x + 2 * m * k * c.x + k * k * to.x;
+    p.y = m * m * from.y + 2 * m * k * c.y + k * k * to.y;
+    const tx = 2 * m * (c.x - from.x) + 2 * k * (to.x - c.x), ty = 2 * m * (c.y - from.y) + 2 * k * (to.y - c.y);
+    let h = Math.atan2(ty, tx) * 180 / Math.PI + 135;
+    h = ((h + 540) % 360) - 180;
+    p.r = Math.max(-70, Math.min(70, h)) * Math.min(1, dist / 120) * Math.sin(Math.PI * k);
+  } }, at);
+}
+function press(p, at) {
+  tl.to(p, { s: 0.86, duration: 0.08, ease: 'power2.out' }, at)
+    .to(p, { s: 1, duration: 0.15, ease: 'power2.out' }, at + 0.08);
+}
+function ripple(pt, at) {
+  tl.set('#ripple', { x: pt.x, y: pt.y, scale: 0.4, opacity: 0.9 }, at)
+    .to('#ripple', { scale: 1.6, opacity: 0, duration: 0.45, ease: 'power2.out' }, at);
+}
+/** Crossfade a label whose words change at `at` (the words themselves come from p1Text/p2Text). */
+function swapText(sel, at) {
+  tl.to(sel, { opacity: 0, duration: 0.12, ease: 'power2.in' }, at - 0.12)
+    .to(sel, { opacity: 1, duration: 0.2, ease: 'power2.out' }, at);
 }
 
-function m1Pos(t) {
-  const start = { x: USER.x + 30, y: USER.y + 40 };
-  if (t < 9.0) return start;
-  // fly to first key, then hop between keys
-  let prev = start, prevT = 9.0;
-  for (const [k, at] of presses) {
-    const p = keyPos[k];
-    if (t < at) { const k2 = eio((t - prevT) / (at - prevT)); return { x: lerp(prev.x, p.x, k2), y: lerp(prev.y, p.y, k2) }; }
-    prev = p; prevT = at + .15;
+// blue agent: Calculator
+let prev = HOME, prevAt = 8.2;
+PRESSES.forEach(([k, at], i) => {
+  const p = keyPos[k];
+  if (i === 0) travel(S.m1, prev, p, 8.2, 1.0, { via: { x: 1130, y: 400 }, ease: 'power3.out' });
+  else travel(S.m1, prev, p, prevAt + 0.12, 0.38);
+  press(S.m1, at); ripple(p, at);
+  prev = p; prevAt = at;
+});
+// pink agent: TextEdit, then follows its own typing
+travel(S.m2, HOME, { x: DOC.x + 6, y: DOC.y + 22 }, 8.2, 1.0, { via: { x: 760, y: 700 }, ease: 'power3.out' });   // leaves below the user's pointer
+tl.to(S, { te: LAUNCH.length, duration: LAUNCH.length / 24, ease: 'none' }, 10.0);
+
+// labels beside the agents
+tl.to(['#p1', '#p2'], { opacity: 1, duration: 0.25, ease: 'power2.out' }, 8.95)   // once the agents are clear of the user's pointer
+  .to('#c1', { opacity: 1, y: 0, duration: 0.35 }, 'work+=0.3');
+swapText('#p1', 12.85);
+swapText('#p2', P2_DONE);
+tl.to('#p2', { opacity: 0, duration: 0.25, ease: 'power2.in' }, 15.9)
+  .to(S.m2, { o: 0, duration: 0.3, ease: 'power2.in' }, 16.0)
+  .to('#p1', { opacity: 0, duration: 0.25, ease: 'power2.in' }, 15.9)
+  .to('#c1', { opacity: 0, y: 6, duration: 0.25, ease: 'power2.in' }, 16.2);
+
+// ---- show: "where do I share this?" -> pointer goes there and draws
+tl.fromTo('#bubble', { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1, duration: 0.3, immediateRender: false }, 'show+=0.1')
+  .set('#hl', { opacity: 1 }, 'show').set('#ht', { opacity: 0 }, 'show')
+  .to(S, { ask2: ASK2.length, duration: 0.9, ease: 'none' }, 'show+=0.3')
+  .to(S, { wave: 2, duration: 1.3, ease: 'none' }, 'show+=0.1')
+  .to('#hl', { opacity: 0, duration: 0.2, ease: 'power2.in' }, 17.85)
+  .to('#ht', { opacity: 1, duration: 0.2, ease: 'power2.out' }, 17.95)
+  .to('#c2', { opacity: 1, y: 0, duration: 0.35 }, 'show+=0.4');
+tl.to('#btext', { opacity: 0, duration: 0.12, ease: 'power2.in' }, 18.18)
+  .to('#btext', { opacity: 1, duration: 0.2, ease: 'power2.out' }, 18.3);
+travel(S.m1, prev, SHARE_PARK, 17.9, 0.75);
+press(S.m1, 18.7); ripple(SHARE, 18.7);
+tl.to('#p1', { opacity: 1, duration: 0.2, ease: 'power2.out' }, 18.65);
+
+// pen ink, drawn with a stroke-offset reveal
+const circ = $('circ'), arrow = $('arrow');
+(() => {
+  const cx = SHARE.x, cy = SHARE.y, rx = 30, ry = 22, sweep = Math.PI * 2 + .5;
+  let d = '';
+  for (let i = 0; i <= 64; i++) { const a = -2.4 + sweep * i / 64, w = 1 + .04 * Math.sin(a * 3); d += (i ? 'L' : 'M') + (cx + rx * w * Math.cos(a)).toFixed(1) + ' ' + (cy + ry * w * Math.sin(a)).toFixed(1); }
+  circ.setAttribute('d', d);
+  const A = { x: 1035, y: 290 }, B = { x: 1128, y: 160 }, C = { x: 1060, y: 205 };
+  arrow.setAttribute('d', `M${A.x} ${A.y} Q${C.x} ${C.y} ${B.x} ${B.y} M${B.x - 16} ${B.y + 2} L${B.x} ${B.y} L${B.x - 3} ${B.y + 16}`);
+  for (const p of [circ, arrow]) { const L = p.getTotalLength() + 2; p.style.strokeDasharray = L; p.style.strokeDashoffset = L; }
+})();
+tl.to(circ, { strokeDashoffset: 0, duration: 0.6, ease: 'power2.inOut' }, 18.8)
+  .to(arrow, { strokeDashoffset: 0, duration: 0.5, ease: 'power2.inOut' }, 19.35)
+  .to('#ink', { opacity: 0, duration: 0.3, ease: 'power2.in' }, 22.2)
+  .to('#bubble', { opacity: 0, scale: 0.97, duration: 0.25, ease: 'power2.in' }, 22.2)
+  .to('#p1', { opacity: 0, duration: 0.2, ease: 'power2.in' }, 22.2)
+  .to('#c2', { opacity: 0, y: 6, duration: 0.25, ease: 'power2.in' }, 22.25);
+
+// ---- code: Claude Code drives Hands
+tl.fromTo('#term', { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.5 }, 'code+=0.2')
+  .to('#c3', { opacity: 1, y: 0, duration: 0.35 }, 'code+=0.5');
+[23.2, 23.6, 24.3, 25.0, 26.1].forEach((at, i) =>
+  tl.fromTo(`#term div:nth-child(${i + 1})`, { opacity: 0, x: 8 }, { opacity: 1, x: 0, duration: 0.25, ease: 'power2.out' }, at));
+travel(S.m1, SHARE_PARK, NOTE_SPOT, 24.9, 0.8);
+press(S.m1, 25.7);
+tl.to('#p1', { opacity: 1, duration: 0.2, ease: 'power2.out' }, 25.6)   // once the pointer has left the share button
+  .to(S, { app: APPEND.length, duration: APPEND.length / 30, ease: 'none' }, 25.9)
+  .to('#p1', { opacity: 0, duration: 0.2, ease: 'power2.in' }, 26.3)
+  .to(['#term', '#c3'], { opacity: 0, duration: 0.3, ease: 'power2.in' }, 26.4);
+
+// ---- outro: the agents come back together as Hands, which carries into the end shot
+const pinkRest = { x: DOC.x + (LAUNCH.length % 44) * 9.2 + 6, y: DOC.y + Math.floor(LAUNCH.length / 44) * 26 + 22 };
+tl.to(S.m2, { o: 1, duration: 0.2, ease: 'power2.out' }, 26.3);
+travel(S.m1, NOTE_SPOT, MERGE, 26.3, 0.65, { via: { x: 800, y: 560 } });
+travel(S.m2, pinkRest, MERGE, 26.3, 0.65, { via: { x: 430, y: 610 } });
+// orange grows in on top as they arrive, fully in before blue and pink go
+tl.set(S.m0, { x: MERGE.x, y: MERGE.y, s: 0.6, o: 0 }, 26.85)
+  .to(S.m0, { o: 1, s: 1, duration: 0.25, ease: 'power2.out' }, 26.87)
+  .to([S.m1, S.m2], { o: 0, duration: 0.1, ease: 'power2.in' }, 27.0)
+  .set(S.m0, { o: 0 }, 27.4).set('#hp', { opacity: 1 }, 27.4)   // same pointer, same spot: hands over to the end-shot layer
+  .to(S, { out: 1, duration: 0.9, ease: 'power2.inOut' }, 27.4)
+  .to('#macwrap', { opacity: 0, duration: 0.5, ease: 'power2.in' }, 27.4)
+  .to('#mac', { scale: 1.18, duration: 0.5, ease: 'power2.in' }, 27.4)
+  .fromTo('#end', { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 27.5)
+  .from(endChars, { yPercent: 105, duration: 0.6, stagger: 0.045 }, 27.95)
+  .from('#endS', { y: 16, opacity: 0, duration: 0.6 }, 28.3)
+  .from('#endL', { y: 12, opacity: 0, duration: 0.6 }, 28.55)
+  .set({}, {}, 31);    // the film is 31 s long
+
+// ---- painting the state the timeline doesn't own directly
+const heroPose = { x: 400, y: 345, s: 1 };
+const endPose = { x: 905, y: 250, s: 120 / HERO_SIZE };
+const mac = $('mac'), marker = $('marker');
+function markerRect(pt) {
+  marker.style.transform = `translate(${pt.x - 2}px, ${pt.y - 2}px)`;
+  const r = marker.getBoundingClientRect(), k = r.width / 30;
+  return { x: r.left + 2 * k, y: r.top + 2 * k, s: r.width / HERO_SIZE };
+}
+function placePtr(el, p) {
+  el.style.opacity = p.o;
+  el.style.transform = `translate(${(p.x - 2).toFixed(2)}px, ${(p.y - 2).toFixed(2)}px) rotate(${p.r.toFixed(2)}deg) scale(${p.s.toFixed(3)})`;
+}
+function paint(t) {
+  // Hands pointer outside the Mac: hero pose -> rest spot (in), merge spot -> end pose (out)
+  const hp = $('hp');
+  let pose;
+  if (t < 26) {
+    const a = heroPose, b = markerRect(HOME), k = Math.max(0, S.hand), m = 1 - k;
+    const c = { x: b.x + 160, y: Math.min(a.y, b.y) - 140 };   // lands from the upper right, clear of the user's pointer
+    pose = { x: m * m * a.x + 2 * m * k * c.x + k * k * b.x,
+             y: m * m * a.y + 2 * m * k * c.y + k * k * b.y + (S.hand < 0 ? S.hand * 300 : 0), s: lerp(a.s, b.s, k) };
+  } else {
+    const a = markerRect(MERGE), b = endPose, k = S.out;
+    pose = { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), s: lerp(a.s, b.s, k) };
   }
-  const share = { x: 1151, y: 131 };
-  if (t < 17.9) return prev;
-  if (t < 18.7) { const k2 = eio((t - 17.9) / .8); return { x: lerp(prev.x, share.x, k2), y: lerp(prev.y, share.y, k2) }; }
-  const noteSpot = { x: 790, y: 420 };
-  if (t < 24.9) return share;
-  if (t < 25.7) { const k2 = eio((t - 24.9) / .8); return { x: lerp(share.x, noteSpot.x, k2), y: lerp(share.y, noteSpot.y, k2) }; }
-  return noteSpot;
-}
-function m2Pos(t) {
-  const start = { x: USER.x + 30, y: USER.y + 40 };
-  const docStart = { x: 120, y: 230 };
-  if (t < 9.0) return start;
-  if (t < 9.9) { const k = eio((t - 9.0) / .9); return { x: lerp(start.x, docStart.x, k), y: lerp(start.y, docStart.y, k) }; }
-  const n = typedLaunch(t);
-  // follow the typing roughly along the lines
-  const col = n % 44, row = Math.floor(n / 44);
-  return { x: docStart.x + col * 9.2 + 6, y: docStart.y + row * 26 + 22 };
-}
-const typedLaunch = t => Math.min(LAUNCH.length, Math.max(0, Math.floor((t - 10.0) * 24)));
+  const tip = 20 * pose.s;   // the tip is 20px into the 300px pointer
+  hp.style.transform = `translate(${(pose.x - tip).toFixed(2)}px, ${(pose.y - tip).toFixed(2)}px) scale(${pose.s.toFixed(4)})`;
 
-// Pointers glide and turn to face where they're heading, settling upright when still.
-function setMascot(el, pos, prev, scale, press, opacity) {
-  const dx = pos.x - prev.x, dy = pos.y - prev.y, sp = Math.hypot(dx, dy);
-  let target = Math.atan2(dy, dx) * 180 / Math.PI + 135;
-  while (target > 180) target -= 360; while (target < -180) target += 360;
-  const rot = target * clamp((sp - 2) / 14);
-  el.style.left = (pos.x - 2) + 'px'; el.style.top = (pos.y - 2) + 'px';
-  el.style.transformOrigin = '2px 2px';
-  el.style.transform = `rotate(${rot.toFixed(2)}deg) scale(${scale * (press ? .84 : 1)})`;
-  el.style.opacity = opacity;
-}
+  placePtr($('m0'), S.m0); placePtr($('m1'), S.m1);
+  // pink follows its own typing once it is writing (computed here, never stored in the timeline's state)
+  const te = Math.floor(S.te);
+  const m2 = t >= 10.0 && t < 26.5 ? { ...S.m2, x: DOC.x + (te % 44) * 9.2 + 6, y: DOC.y + Math.floor(te / 44) * 26 + 22 } : S.m2;
+  placePtr($('m2'), m2);
 
-window.render = (t) => {
-  // ----- hero 0 – 3.8
-  const heroOut = seg(t, 3.1, 3.9);
-  $('hero').style.opacity = 1 - heroOut;
-  $('hero').style.transform = `scale(${1 + .04 * t / 4 + heroOut * .25})`;
-  $('heroM').style.transform = `translateY(${Math.sin(t * 1.6) * 6 - (1 - eo(t / .9)) * 50}px) rotate(${Math.sin(t * 1.1) * 2}deg)`;
-  $('heroM').style.opacity = eo(t / .6);
-  $('heroW').style.opacity = eo((t - .25) / .6); $('heroW').style.transform = `translateY(${(1 - eo((t - .25) / .7)) * 30}px)`;
-  $('heroS').style.opacity = eo((t - .6) / .6); $('heroS').style.transform = `translateY(${(1 - eo((t - .6) / .7)) * 24}px)`;
-  const hb = (t % 3.1) < .12 ? .15 : 1;
-  $('heroM').querySelectorAll('.eyes').forEach(e => { e.style.transformOrigin = '26px 44px'; e.style.transform = `scaleY(${hb})`; });
-
-  // ----- end card 27.2 – 31
-  const endIn = seg(t, 27.0, 27.8);
-  $('end').style.opacity = endIn;
-  $('endM').style.transform = `translateY(${Math.sin(t * 1.6) * 5 + (1 - eo((t - 27.2) / .8)) * 40}px)`;
-  ['endW', 'endS', 'endL'].forEach((id, i) => { const k = eo((t - 27.4 - i * .25) / .6); $(id).style.opacity = k; $(id).style.transform = `translateY(${(1 - k) * 24}px)`; });
-
-  // ----- the Mac, with a slow continuous camera drift
-  const macIn = eo(seg(t, 3.2, 4.2));
-  const drift = seg(t, 3.5, 27);
-  $('macwrap').style.opacity = macIn * (1 - seg(t, 26.8, 27.5));
-  $('mac').style.transform = `perspective(2400px) rotateX(${lerp(4, 1, drift)}deg) rotateY(${lerp(-3, 2, drift)}deg) scale(${lerp(1.05, 1.22, macIn) * lerp(1, 1.04, drift)})`;
-
-  // user's note keeps growing: they keep working the whole time
-  const userTyped = Math.min(NOTE_TYPED.length, Math.max(0, Math.floor((t - 4.6) * 6.5)));
-  let note = NOTE0 + NOTE_TYPED.slice(0, userTyped);
-  const append = t > 25.9 ? '\n\n12 × 34 = 408'.slice(0, Math.floor((t - 25.9) * 30)) : '';
-  $('notedoc').innerHTML = escapeHTML(note) + (t < 25.9 ? '<span class="caret" style="opacity:' + ((t * 1.8) % 1 < .55 ? 1 : 0) + '"></span>' : '') + '<span style="color:' + BLUE + ';font-weight:600">' + escapeHTML(append) + '</span>';
-
-  // the user's pointer never moves
-  $('userptr').style.left = USER.x + 'px'; $('userptr').style.top = USER.y + 'px';
-
-  // TextEdit: written by the pink agent
-  const tn = typedLaunch(t);
-  $('tedoc').innerHTML = escapeHTML(LAUNCH.slice(0, tn)) + (tn > 0 && tn < LAUNCH.length ? '<span class="caret" style="background:' + PINK + '"></span>' : '');
-
-  // Calculator
-  const cs = calcState(t);
-  $('cexpr').textContent = cs.expr; $('cval').textContent = cs.val;
-  for (const k in keyPos) keyPos[k].el.style.filter = cs.pressed === k ? 'brightness(1.6)' : 'none';
-
-  // ----- bubble
-  let bOp = 0, status = 'Listening', btext = '', listening = false;
-  if (t >= 4.0 && t < 8.6) {
-    bOp = eo((t - 4.0) / .3) * (1 - seg(t, 8.2, 8.6));
-    const words = ASK1.split(' '); const n = Math.floor(seg(t, 4.4, 7.4) * words.length + .001);
-    btext = words.slice(0, n).join(' ');
-    listening = t < 7.6; status = listening ? 'Listening' : 'Thinking';
-  } else if (t >= 16.7 && t < 22.6) {
-    bOp = eo((t - 16.7) / .3) * (1 - seg(t, 22.2, 22.6));
-    if (t < 18.3) { const words = ASK2.split(' '); btext = words.slice(0, Math.floor(seg(t, 16.9, 17.8) * words.length + .001)).join(' '); listening = t < 17.9; status = listening ? 'Listening' : 'Thinking'; }
-    else { status = 'Hands'; btext = 'Share is up here, top right.'; }
+  // labels ride beside their pointers. Blue's label stays left of the Calculator for the whole
+  // Calculator job, and below-left of the pointer while showing the share button (clear of the window).
+  for (const [id, p, text] of [['p1', S.m1, p1Text(t)], ['p2', m2, p2Text(t)]]) {
+    const el = $(id); el.textContent = text; el.style.color = id === 'p1' ? BLUE : PINK;
+    let x = p.x + 30, y = p.y + 40;
+    if (id === 'p1' && t < 17.0) { x = 1238 - el.offsetWidth; y = Math.max(250, Math.min(620, p.y + 40)); }
+    else if (id === 'p1' && t < 24.8) { x = SHARE.x - 30 - el.offsetWidth - 14; y = SHARE.y - 15; }   // left of the circle, off the arrow's line
+    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
-  const bub = $('bubble');
-  bub.style.opacity = bOp; bub.style.left = (USER.x + 34) + 'px'; bub.style.top = (USER.y + 30) + 'px';
-  bub.style.transform = `scale(${lerp(.92, 1, eo(bOp))})`; bub.style.transformOrigin = '0 0';
-  $('bstatus').textContent = status; $('btext').textContent = btext; $('btext').style.display = btext ? 'block' : 'none';
-  $('bars').style.display = listening ? 'flex' : 'none'; $('spark').style.display = listening ? 'none' : 'block';
+
+  // typing
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const blink = (t * 1.8) % 1 < 0.55 ? 1 : 0;
+  $('notedoc').innerHTML = esc(NOTE0 + NOTE_TYPED.slice(0, Math.floor(S.note))) +
+    (S.app < 1 ? `<span class="caret" style="opacity:${blink}"></span>` : '') +
+    `<span style="color:${BLUE};font-weight:600">${esc(APPEND.slice(0, Math.floor(S.app)))}</span>`;
+  $('tedoc').innerHTML = esc(LAUNCH.slice(0, te)) + (te > 0 && te < LAUNCH.length ? `<span class="caret" style="background:${PINK}"></span>` : '');
+
+  // bubble text and waveform (a pure function of timeline time)
+  $('btext').textContent = t < 16.6 ? ASK1.slice(0, Math.floor(S.ask1)).join(' ')
+    : t < 18.3 ? ASK2.slice(0, Math.floor(S.ask2)).join(' ') : 'Share is up here, top right.';
+  $('htl').textContent = t >= 18.3 ? 'Hands' : 'Thinking';
   [...$('bars').children].forEach((b, i) => {
     const center = 1 - Math.abs(i - 3) / 5;
-    b.style.height = (3 + 15 * center * Math.abs(Math.sin(t * 8.3 + i * 1.7) * Math.sin(t * 2.9 + i * .6))) + 'px';
+    const v = 0.17 + 0.83 * center * Math.abs(Math.sin(t * 8.3 + i * 1.7) * Math.sin(t * 2.9 + i * 0.6));
+    b.style.transform = `scaleY(${v.toFixed(3)})`;
   });
 
-  // ----- agents
-  const aIn = eo(seg(t, 8.6, 9.1));
-  const p1 = m1Pos(t), p2 = m2Pos(t);
-  const pressing = presses.some(([, at]) => t >= at && t < at + .14) || (t >= 18.7 && t < 18.84) || (t >= 25.7 && t < 25.84);
-  setMascot($('m1'), p1, m1Pos(Math.max(0, t - .12)), lerp(.3, 1, aIn), pressing, aIn * (1 - seg(t, 26.5, 27)));
-  setMascot($('m2'), p2, m2Pos(Math.max(0, t - .12)), lerp(.3, 1, aIn), false, aIn * (1 - seg(t, 16.0, 16.6)));
-
-  const pill = (el, pos, text, color, op) => {
-    el.textContent = text; el.style.opacity = op; el.style.left = (pos.x > 1240 ? 1238 - el.offsetWidth : pos.x + 34) + 'px'; el.style.top = (pos.y + 46) + 'px';
-    el.style.color = color;
-  };
-  const calcText = t < 12.8 ? 'Calculator · 12 × 34' : '408 ✓';
-  pill($('p1'), p1, t < 17.9 ? calcText : t < 24.9 ? 'Showing you' : 'Writing it down', BLUE, aIn * (t < 16.0 || t > 17.6 ? 1 : 0) * (1 - seg(t, 26.4, 26.8)) * (t > 22.6 && t < 24.6 ? 0 : 1));
-  pill($('p2'), p2, tn < LAUNCH.length ? 'TextEdit · launch note' : 'Done ✓', PINK, aIn * (1 - seg(t, 16.0, 16.6)));
-
-  // click ripple
-  let rp = null, rt = 0;
-  for (const [k, at] of presses) if (t >= at && t < at + .45) { rp = keyPos[k]; rt = (t - at) / .45; }
-  if (t >= 18.7 && t < 19.15) { rp = { x: 1151, y: 131 }; rt = (t - 18.7) / .45; }
-  const rip = $('ripple');
-  if (rp) { const r = 10 + rt * 26; rip.style.display = 'block'; rip.style.left = (rp.x - r) + 'px'; rip.style.top = (rp.y - r) + 'px'; rip.style.width = rip.style.height = 2 * r + 'px'; rip.style.opacity = 1 - rt; }
-  else rip.style.display = 'none';
-
-  // ----- drawing (show me)
-  const inkOp = 1 - seg(t, 22.2, 22.6);
-  const cx = 1151, cy = 131, rx = 30, ry = 22;
-  let d = '';
-  const sweep = Math.PI * 2 + .5;
-  const cp = seg(t, 18.8, 19.5);
-  for (let i = 0; i <= 60 * cp; i++) { const a = -2.4 + sweep * i / 60; const w = 1 + .04 * Math.sin(a * 3); d += (i ? 'L' : 'M') + (cx + rx * w * Math.cos(a)).toFixed(1) + ' ' + (cy + ry * w * Math.sin(a)).toFixed(1); }
-  $('circ').setAttribute('d', t > 18.8 ? d : ''); $('circ').style.opacity = inkOp;
-  const ap = seg(t, 19.4, 20.0);
-  const A = { x: 1035, y: 290 }, B = { x: 1128, y: 160 }, C = { x: 1060, y: 205 };
-  let ad = '';
-  if (ap > 0) {
-    const pts = []; for (let i = 0; i <= 30 * ap; i++) { const u = i / 30; pts.push([(1-u)*(1-u)*A.x + 2*(1-u)*u*C.x + u*u*B.x, (1-u)*(1-u)*A.y + 2*(1-u)*u*C.y + u*u*B.y]); }
-    ad = 'M' + pts.map(p => p.map(v => v.toFixed(1)).join(' ')).join('L');
-    if (ap >= 1) ad += ` M${B.x - 16} ${B.y + 2} L${B.x} ${B.y} L${B.x - 3} ${B.y + 16}`;
+  // calculator: display and the key-press glow follow the press schedule
+  const done = PRESSES.filter(([, at]) => t >= at).map(([k]) => k);
+  if (done.includes('=')) { $('cexpr').textContent = '12×34'; $('cval').textContent = '408'; }
+  else if (done.length) { const s = done.join(''), m = s.split('×'); $('cexpr').textContent = m.length > 1 ? s : ''; $('cval').textContent = m[m.length - 1] || m[0]; }
+  else { $('cexpr').textContent = ''; $('cval').textContent = '0'; }
+  for (const [k, at] of PRESSES) {
+    const u = Math.max(0, Math.min(1, (t - at) / 0.3));
+    keyPos[k].el.style.filter = t >= at && u < 1 ? `brightness(${(1 + 0.55 * (1 - u * u)).toFixed(3)})` : 'none';
   }
-  $('arrow').setAttribute('d', ad); $('arrow').style.opacity = inkOp;
+}
 
-  // ----- Claude Code using Hands
-  const term = $('term');
-  const tIn = eo(seg(t, 22.8, 23.3)) * (1 - seg(t, 26.6, 27.0));
-  term.style.opacity = tIn; term.style.left = '70px'; term.style.top = '585px'; term.style.width = '760px';
-  term.style.transform = `translateY(${(1 - tIn) * 30}px)`;
-  const L = [
-    [23.2, '<span class="p">›</span> claude'],
-    [23.6, '<span class="p">›</span> Put the calculator result in my note'],
-    [24.3, '<span class="p">⏺</span> hands_look <span class="m">(app: "Calculator")</span>'],
-    [25.0, '<span class="p">⏺</span> hands_act <span class="m">(app: "Notes", type: "12 × 34 = 408")</span>'],
-    [26.1, '<span class="m">  Done, without touching your cursor.</span>'],
-  ];
-  term.innerHTML = L.filter(([at]) => t >= at).map(([, s]) => `<div>${s}</div>`).join('');
-
-  // ----- captions
-  const caps = [
-    [4.3, 8.6, 'Hold ⌘⌥ and ask.'],
-    [9.3, 16.4, 'Agents work in the background. Your cursor never moves.'],
-    [17.0, 22.5, 'Or ask where something is. Hands shows you.'],
-    [23.1, 26.6, 'Claude Code can use Hands too.'],
-  ];
-  const cap = caps.find(([a, b]) => t >= a && t < b);
-  const capEl = $('caption');
-  if (cap) { const k = eo((t - cap[0]) / .35) * (1 - seg(t, cap[1] - .35, cap[1])); capEl.textContent = cap[2]; capEl.style.opacity = k; capEl.style.transform = `translateX(-50%) translateY(${(1 - k) * 14}px)`; }
-  else capEl.style.opacity = 0;
-};
-
-function escapeHTML(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
-document.fonts.ready.then(() => { window.render(0); window.ready = true; });
+window.render = t => { tl.seek(t, false); paint(t); };
+window.duration = tl.duration();
+window.render(0);
+window.ready = true;
 </script>
 </body>
 </html>

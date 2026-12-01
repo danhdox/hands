@@ -1,0 +1,14 @@
+{
+  "name": "hands-demo",
+  "private": true,
+  "description": "Code-rendered demo film for Hands: one paused GSAP timeline, rendered frame by frame.",
+  "scripts": {
+    "render": "node render.js . demo.html hands-demo.mp4 31 1920 1080 30"
+  },
+  "dependencies": {
+    "gsap": "3.15.1"
+  },
+  "devDependencies": {
+    "playwright": "1.56.0"
+  }
+}

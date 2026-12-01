@@ -10,7 +10,25 @@ const srv = http.createServer((q, r) => {
   fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return } r.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d) });
 }).listen(0, async () => {
   const port = srv.address().port;
-  const b = await chromium.launch();
+  // Use Playwright's own browser if present, else any Chromium in the Playwright cache, or CHROMIUM=<path>.
+  const fsx = require('fs'), os = require('os');
+  let exe = process.env.CHROMIUM || chromium.executablePath();
+  if (!fsx.existsSync(exe)) {
+    const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright');
+    for (const d of fsx.existsSync(cache) ? fsx.readdirSync(cache).filter(n => /^chromium-\d+$/.test(n)).sort().reverse() : []) {
+      for (const sub of ['chrome-mac-arm64', 'chrome-mac']) {
+        for (const app of ['Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing', 'Chromium.app/Contents/MacOS/Chromium']) {
+          const c = path.join(cache, d, sub, app);
+          if (fsx.existsSync(c)) { exe = c; break; }
+        }
+        if (fsx.existsSync(exe)) break;
+      }
+      if (fsx.existsSync(exe)) break;
+    }
+  }
+  // Software rendering with fixed colour and font settings, so the same t gives the same pixels every run.
+  const b = await chromium.launch({ executablePath: exe, args: ['--disable-gpu', '--disable-gpu-compositing', '--force-color-profile=srgb',
+    '--disable-lcd-text', '--font-render-hinting=none', '--disable-partial-raster', '--disable-skia-runtime-opts'] });
   const p = await b.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
   p.on('pageerror', e => console.log('ERR', e.message));
   await p.goto(`http://127.0.0.1:${port}/${pg}`);
