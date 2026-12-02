@@ -152,8 +152,15 @@ final class Brain {
         ]
         if let session { args += ["--resume", session] }
 
-        let (output, _, _) = try await runProcess(executable: Config.claudePath, args: args, name: "Claude Code")
-        let (reply, sessionID) = try Brain.parseStreamJSON(output, assistantName: "Claude Code")
+        let (output, errData, status) = try await runProcess(executable: Config.claudePath, args: args, name: "Claude Code")
+        let reply: Reply, sessionID: String?
+        do { (reply, sessionID) = try Brain.parseStreamJSON(output, assistantName: "Claude Code") }
+        catch {
+            // Say why: the tail of what Claude Code printed, so a failure is never just "no answer".
+            let why = String(decoding: errData, as: UTF8.self).split(separator: "\n").suffix(3).joined(separator: " ")
+            NSLog("Hands: Claude Code exit %d, %d bytes out, stderr: %@", status, output.count, why)
+            throw HandsError.message(why.isEmpty ? "Claude Code returned no answer (exit \(status))." : "Claude Code: \(why.prefix(200))")
+        }
         if let sessionID { session = sessionID }
         return reply
     }

@@ -525,6 +525,14 @@ final class AgentCursor {
         timer = t
     }
 
+    /// Waits until the pointer has glided to where it was sent (at most `limit` seconds).
+    func arrive(limit: TimeInterval = 1.2) async {
+        let end = Date().addingTimeInterval(limit)
+        while Date() < end, let p = position, hypot(goal.x - p.x, goal.y - p.y) > 2.5 {
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+    }
+
     /// A small press at the current spot.
     func tap() {
         let squeeze = CABasicAnimation(keyPath: "transform.scale")

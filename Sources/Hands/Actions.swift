@@ -65,7 +65,21 @@ enum ActionRunner {
             guard let from = point, let to = dragTarget(of: action, in: ctx) else {
                 throw HandsError.message("A drag needs a start (element or x,y) and an end (to or x2,y2).")
             }
+            // A slider (or anything with a range) is set directly: reliable, and works in the background.
+            if let item, let v = sliderValue(item, at: to) {
+                if let reached = try await setSlider(item.element, to: v.doubleValue) {
+                    return "moved \(name) to \(String(format: "%.3g", reached))"
+                }
+            }
+            // Otherwise send the drag to the app, then check the window actually changed where it
+            // was picked up or dropped. Many apps only take drags from the real mouse.
+            let before = try? await ScreenGrabber.image(window: ctx.windowID ?? 0)
             postDrag(from: from, to: to, ctx: ctx)
+            try await Task.sleep(nanoseconds: 350_000_000)
+            if let before, let after = try? await ScreenGrabber.image(window: ctx.windowID ?? 0),
+               ScreenGrabber.change(before, after, around: from) < 0.004, ScreenGrabber.change(before, after, around: to) < 0.004 {
+                throw HandsError.message("The app ignored the drag from the background (nothing moved). It may only accept drags from the real mouse.")
+            }
             let dest = action.to.flatMap { id in ctx.items.first { $0.id == id } }.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
             return "dragged \(name) to \(dest)"
         case "double_click":
@@ -315,6 +329,38 @@ enum ActionRunner {
         }
     }
 
+    /// Sets a slider and confirms it took. Pages often accept a new value without applying it, so
+    /// fall back to stepping it with increase/decrease until it reaches the target.
+    /// Returns the value reached, or nil if the slider wouldn't move.
+    static func setSlider(_ el: AXUIElement, to target: Double) async throws -> Double? {
+        let read = { AXSnapshot.number(el, kAXValueAttribute as String) }
+        guard let start = read() else { return nil }
+        AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, target as CFNumber)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        if let v = read(), abs(v - target) < abs(start - target) * 0.5 + 1e-9, v != start { return v }
+        let up = target > start
+        var last = start
+        for _ in 0..<400 {
+            AXUIElementPerformAction(el, (up ? kAXIncrementAction : kAXDecrementAction) as CFString)
+            guard let v = read() else { break }
+            if v == last { try await Task.sleep(nanoseconds: 20_000_000); if read() == last { break } }
+            last = read() ?? v
+            if up ? last >= target : last <= target { break }
+        }
+        return last != start ? last : nil
+    }
+
+    /// For a slider-like element, the value that puts its thumb at `p`; nil for anything else.
+    static func sliderValue(_ item: AXItem, at p: CGPoint) -> NSNumber? {
+        guard ["Slider", "ScrollBar", "ValueIndicator", "Incrementor"].contains(item.role),
+              let lo = AXSnapshot.number(item.element, kAXMinValueAttribute as String),
+              let hi = AXSnapshot.number(item.element, kAXMaxValueAttribute as String), hi > lo else { return nil }
+        let f = item.frame
+        let vertical = f.height > f.width
+        let k = vertical ? 1 - (p.y - f.minY) / f.height : (p.x - f.minX) / f.width
+        return NSNumber(value: lo + (hi - lo) * Double(max(0, min(1, k))))
+    }
+
     /// Press, move in small steps, release: sent to the app alone, so the real pointer stays put.
     /// Apps that only accept drags from the real mouse may ignore it.
     static func postDrag(from a: CGPoint, to b: CGPoint, ctx: ActionContext) {
@@ -327,6 +373,9 @@ enum ActionRunner {
             }
             e.postToPid(ctx.pid)
         }
+        // Hover first, as a real pointer would, so the view under it is ready for the press.
+        post(.mouseMoved, a)
+        usleep(40_000)
         post(.leftMouseDown, a)
         usleep(60_000)
         let steps = 18

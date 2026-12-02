@@ -300,11 +300,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let app = targetApp ?? NSWorkspace.shared.frontmostApplication
-        // Agents on screen together always get different colours.
-        let used = Set(store.active.map { Agent.palette.firstIndex(of: $0.color) ?? -1 })
-        let preferred = (nextAgentID - 1) % Agent.palette.count
-        let free = ([preferred] + Array(0..<Agent.palette.count)).first { !used.contains($0) } ?? preferred
-        let agent = Agent(id: nextAgentID, task: text, app: app?.processIdentifier == getpid() ? nil : app, color: Agent.palette[free])
+        // The agent wears its assistant's colour (Claude orange, Codex green…). Agents on screen
+        // together get shifted shades of it, so no two look alike.
+        let brand = AgentIdentity.forBackend(Config.backend).color
+        let taken = store.active.map(\.color)
+        var color = brand
+        for n in 0..<12 where taken.contains(where: { $0.isClose(to: color) }) { color = brand.shiftedHue(by: 0.09 * Double(n + 1)) }
+        let agent = Agent(id: nextAgentID, task: text, app: app?.processIdentifier == getpid() ? nil : app, color: color)
         nextAgentID += 1
         agent.others = { [weak self, weak agent] in
             (self?.store.active ?? []).filter { $0 !== agent }.map(\.summary)
@@ -338,10 +340,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let many = self.store.agents.filter { $0.isActive || $0.started > Date().addingTimeInterval(-60) }.count > 1
             let title: String
+            let who = AgentIdentity.forBackend(Config.backend).name   // "Claude", "Codex"… as on its pointer
             switch outcome {
-            case .question: title = many ? "Hands #\(agent.id) asks" : "Hands asks"
-            case .failed: title = many ? "Hands #\(agent.id) hit a problem" : "Hands hit a problem"
-            default: title = many ? "Hands #\(agent.id)" : "Hands"
+            case .question: title = many ? "\(who) #\(agent.id) asks" : "\(who) asks"
+            case .failed: title = many ? "\(who) #\(agent.id) hit a problem" : "\(who) hit a problem"
+            default: title = many ? "\(who) #\(agent.id)" : who
             }
             // The reply appears beside the agent's own pointer; the bubble by the mouse steps aside.
             if self.hudOwner == agent.id || self.hudOwner == nil { self.hud.hide(); self.hudOwner = nil }

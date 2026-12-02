@@ -138,6 +138,35 @@ enum ScreenGrabber {
                     bounds: w.frame, windowOnly: true)
     }
 
+    /// A window's image in memory (not saved), with its bounds, for before/after comparisons.
+    static func image(window id: CGWindowID) async throws -> (CGImage, CGRect) {
+        let content = try await content(onScreenOnly: false)
+        guard let w = content.windows.first(where: { $0.windowID == id }) else { throw HandsError.message("That window has closed.") }
+        let img = try await grab(SCContentFilter(desktopIndependentWindow: w), size: w.frame.size, maxLongEdge: 1200, cursor: false)
+        return (img, w.frame)
+    }
+
+    /// How much a region (global points) changed between two captures of the same window, 0...1.
+    static func change(_ a: (CGImage, CGRect), _ b: (CGImage, CGRect), around p: CGPoint, radius: CGFloat = 40) -> Double {
+        func pixels(_ s: (CGImage, CGRect)) -> [UInt8] {
+            let (img, bounds) = s
+            let sx = CGFloat(img.width) / bounds.width, sy = CGFloat(img.height) / bounds.height
+            let r = CGRect(x: (p.x - radius - bounds.minX) * sx, y: (p.y - radius - bounds.minY) * sy, width: 2 * radius * sx, height: 2 * radius * sy)
+                .intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            var buf = [UInt8](repeating: 0, count: 24 * 24 * 4)
+            guard !r.isEmpty, let crop = img.cropping(to: r),
+                  let ctx = CGContext(data: &buf, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return buf }
+            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 24, height: 24))
+            return buf
+        }
+        let x = pixels(a), y = pixels(b)
+        var sum = 0
+        for i in 0..<x.count { sum += abs(Int(x[i]) - Int(y[i])) }
+        return Double(sum) / Double(x.count * 255)
+    }
+
     private static func grab(_ filter: SCContentFilter, size: CGSize, maxLongEdge: CGFloat, cursor: Bool) async throws -> CGImage {
         let scale = min(maxLongEdge / max(size.width, size.height), 2)
         let config = SCStreamConfiguration()

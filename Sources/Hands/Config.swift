@@ -94,13 +94,26 @@ enum Config {
     static func executablePath(named name: String, overrideKey: String? = nil, extraCandidates: [String] = []) -> String? {
         if let overrideKey, let p = d.string(forKey: overrideKey), FileManager.default.isExecutableFile(atPath: p) { return p }
         let home = NSHomeDirectory()
-        let candidates = extraCandidates + [
+        // Standard install locations first; legacy locations (like ~/.claude/local) only as a last resort,
+        // since an old wrapper can linger there after its install is gone.
+        let candidates = [
             "\(home)/.local/bin/\(name)",
             "/opt/homebrew/bin/\(name)",
             "/usr/local/bin/\(name)",
             "/usr/bin/\(name)",
-        ]
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+        ] + extraCandidates
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) && !isBrokenWrapper($0) }
+    }
+
+    /// A small shell script that execs a file which no longer exists.
+    private static func isBrokenWrapper(_ path: String) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path), (attrs[.size] as? Int ?? 0) < 4096,
+              let text = try? String(contentsOfFile: path, encoding: .utf8), text.hasPrefix("#!") else { return false }
+        for line in text.split(separator: "\n") where line.contains("exec ") {
+            let words = line.split(separator: " ").map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
+            if let target = words.first(where: { $0.hasPrefix("/") }), !FileManager.default.fileExists(atPath: target) { return true }
+        }
+        return false
     }
 
     static func isBackendAvailable(_ backend: AssistantBackend) -> Bool {

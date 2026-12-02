@@ -166,6 +166,8 @@ enum AXSnapshot {
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool { close(a, b) }
 
+    static func number(_ el: AXUIElement, _ name: String) -> Double? { (attribute(el, name) as NSNumber?)?.doubleValue }
+
     static func string(_ el: AXUIElement, _ name: String) -> String? { attribute(el, name) }
     static func elements(_ el: AXUIElement, _ name: String) -> [AXUIElement] { attribute(el, name) ?? [] }
     static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? { attribute(el, name) }

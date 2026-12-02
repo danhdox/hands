@@ -190,3 +190,18 @@ struct AgentIdentity {
             ?? NSImage(size: NSSize(width: 16, height: 16))
     }
 }
+
+extension NSColor {
+    /// The same colour with its hue turned by `amount` (0...1 is a full turn).
+    func shiftedHue(by amount: Double) -> NSColor {
+        guard let c = usingColorSpace(.sRGB) else { return self }
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return NSColor(hue: (h + CGFloat(amount)).truncatingRemainder(dividingBy: 1), saturation: s, brightness: b, alpha: a)
+    }
+
+    func isClose(to other: NSColor) -> Bool {
+        guard let a = usingColorSpace(.sRGB), let b = other.usingColorSpace(.sRGB) else { return false }
+        return abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) < 0.08
+    }
+}

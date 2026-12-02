@@ -129,10 +129,8 @@ final class ToolHost {
         let twins = seats.values.filter { $0.identity.key == base.key && $0.cursor.isVisible }.count
         var color = base.color
         var identity = base
-        if twins > 0, let c = base.color.usingColorSpace(.sRGB) {
-            var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
-            color = NSColor(hue: (h + 0.08 * CGFloat(twins)).truncatingRemainder(dividingBy: 1), saturation: sat, brightness: b, alpha: 1)
+        if twins > 0 {
+            color = base.color.shiftedHue(by: 0.09 * Double(twins))
             identity = AgentIdentity(key: base.key, name: "\(base.name) \(twins + 1)", color: color, icon: base.icon)
         }
         seats[session] = Seat(cursor: AgentCursor(color: color, identity: identity), identity: identity, color: color)
