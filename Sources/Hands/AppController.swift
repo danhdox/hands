@@ -122,12 +122,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let modelItem = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for m in ["haiku", "sonnet", "opus"] {
-            let mi = item(m.capitalized, #selector(menuModel(_:)))
-            mi.representedObject = m
-            mi.state = Config.model == m ? .on : .off
+        var lastBackend: AssistantBackend?
+        for preset in Config.presets {
+            if let lastBackend, lastBackend != preset.backend { sub.addItem(.separator()) }
+            lastBackend = preset.backend
+            let title = Config.isBackendAvailable(preset.backend) ? preset.label : "\(preset.label) (not found)"
+            let mi = item(title, #selector(menuPreset(_:)))
+            mi.representedObject = preset
+            mi.state = (Config.backend == preset.backend && Config.model == preset.model) ? .on : .off
             sub.addItem(mi)
         }
+        sub.addItem(.separator())
+        let customTitle = Config.backend == .customAPI ? "Custom API · \(Config.customModel)…" : "Custom API (Ollama / OpenAI)…"
+        let customItem = item(customTitle, #selector(menuCustomAPI))
+        customItem.state = Config.backend == .customAPI ? .on : .off
+        sub.addItem(customItem)
         modelItem.submenu = sub
         menu.addItem(modelItem)
         menu.addItem(item("Clear history", #selector(menuClearHistory)))
@@ -148,7 +157,45 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuStopAll() { store.active.forEach(stop) }
     @objc private func menuToggleSpeak() { Config.speakReplies.toggle(); if !Config.speakReplies { speaker.stop() } }
     @objc private func menuToggleActions() { Config.allowActions.toggle() }
-    @objc private func menuModel(_ sender: NSMenuItem) { if let m = sender.representedObject as? String { Config.model = m } }
+    @objc private func menuPreset(_ sender: NSMenuItem) {
+        if let p = sender.representedObject as? ModelPreset {
+            Config.backend = p.backend
+            Config.model = p.model
+        }
+    }
+
+    @objc private func menuCustomAPI() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Custom OpenAI-Compatible API"
+        alert.informativeText = "Works with Ollama, OpenAI, OpenRouter, LM Studio, or any compatible endpoint."
+        alert.addButton(withTitle: "Use Custom API")
+        alert.addButton(withTitle: "Cancel")
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.spacing = 8
+        stack.frame = NSRect(x: 0, y: 0, width: 340, height: 84)
+
+        let urlField = NSTextField(string: Config.customBaseURL)
+        urlField.placeholderString = "http://127.0.0.1:11434/v1/chat/completions"
+        let modelField = NSTextField(string: Config.customModel)
+        modelField.placeholderString = "Model name (e.g. gpt-4o, llama3.2-vision)"
+        let keyField = NSSecureTextField(string: Config.customAPIKey)
+        keyField.placeholderString = "API key (optional for local Ollama)"
+
+        [urlField, modelField, keyField].forEach {
+            $0.frame = NSRect(x: 0, y: 0, width: 340, height: 22)
+            stack.addArrangedSubview($0)
+        }
+        alert.accessoryView = stack
+        if alert.runModal() == .alertFirstButtonReturn {
+            Config.customBaseURL = urlField.stringValue
+            Config.customModel = modelField.stringValue
+            Config.customAPIKey = keyField.stringValue
+            Config.backend = .customAPI
+        }
+    }
 
     @objc private func menuClearHistory() {
         History.shared.clear()

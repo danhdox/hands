@@ -7,13 +7,68 @@ enum HandsError: LocalizedError {
     }
 }
 
+enum AssistantBackend: String, CaseIterable {
+    case claude
+    case agy
+    case codex
+    case gemini
+    case customAPI
+
+    var displayName: String {
+        switch self {
+        case .claude: return "Claude"
+        case .agy: return "Antigravity"
+        case .codex: return "Codex"
+        case .gemini: return "Gemini"
+        case .customAPI: return "Custom API"
+        }
+    }
+}
+
+struct ModelPreset {
+    let backend: AssistantBackend
+    let model: String
+    let label: String
+}
+
 enum Config {
     private static let d = UserDefaults.standard
 
-    /// Model alias passed to `claude --model`. Sonnet by default for speed.
+    static let presets: [ModelPreset] = [
+        ModelPreset(backend: .claude, model: "sonnet", label: "Claude · Sonnet"),
+        ModelPreset(backend: .claude, model: "opus", label: "Claude · Opus"),
+        ModelPreset(backend: .claude, model: "haiku", label: "Claude · Haiku"),
+        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-high", label: "Antigravity · Gemini 4 Hydrogen (High)"),
+        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-medium", label: "Antigravity · Gemini 4 Hydrogen (Medium)"),
+        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-low", label: "Antigravity · Gemini 4 Hydrogen (Low)"),
+        ModelPreset(backend: .codex, model: "", label: "Codex · Default"),
+        ModelPreset(backend: .gemini, model: "", label: "Gemini · Default"),
+    ]
+
+    static var backend: AssistantBackend {
+        get { AssistantBackend(rawValue: d.string(forKey: "backend") ?? "claude") ?? .claude }
+        set { d.set(newValue.rawValue, forKey: "backend") }
+    }
+
+    /// Model alias/id passed to the active backend. Sonnet by default for speed.
     static var model: String {
         get { d.string(forKey: "model") ?? "sonnet" }
         set { d.set(newValue, forKey: "model") }
+    }
+
+    static var customBaseURL: String {
+        get { d.string(forKey: "customBaseURL") ?? "http://127.0.0.1:11434/v1/chat/completions" }
+        set { d.set(newValue, forKey: "customBaseURL") }
+    }
+
+    static var customModel: String {
+        get { d.string(forKey: "customModel") ?? "llama3.2-vision" }
+        set { d.set(newValue, forKey: "customModel") }
+    }
+
+    static var customAPIKey: String {
+        get { d.string(forKey: "customAPIKey") ?? "" }
+        set { d.set(newValue, forKey: "customAPIKey") }
     }
 
     static var speakReplies: Bool {
@@ -30,25 +85,39 @@ enum Config {
     /// Most act-then-look rounds for one request, so a confused run can't go on forever.
     static let maxActSteps = 8
 
-    /// Follow-up questions within this window continue the same Claude conversation.
+    /// Follow-up questions within this window continue the same conversation.
     static let followUpWindow: TimeInterval = 180
 
     /// How long marks stay on screen after the reply finishes.
     static let marksLinger: TimeInterval = 10
 
-    static var claudePath: String {
-        if let p = d.string(forKey: "claudePath"), FileManager.default.isExecutableFile(atPath: p) { return p }
+    static func executablePath(named name: String, overrideKey: String? = nil, extraCandidates: [String] = []) -> String? {
+        if let overrideKey, let p = d.string(forKey: overrideKey), FileManager.default.isExecutableFile(atPath: p) { return p }
         let home = NSHomeDirectory()
-        let candidates = [
-            "\(home)/.local/bin/claude",
-            "\(home)/.claude/local/claude",
-            "/opt/homebrew/bin/claude",
-            "/usr/local/bin/claude",
+        let candidates = extraCandidates + [
+            "\(home)/.local/bin/\(name)",
+            "/opt/homebrew/bin/\(name)",
+            "/usr/local/bin/\(name)",
+            "/usr/bin/\(name)",
         ]
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "claude"
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// Working directory for the headless Claude runs; screenshots live under it.
+    static func isBackendAvailable(_ backend: AssistantBackend) -> Bool {
+        switch backend {
+        case .claude: return executablePath(named: "claude", overrideKey: "claudePath", extraCandidates: ["\(NSHomeDirectory())/.claude/local/claude"]) != nil
+        case .agy: return executablePath(named: "agy") != nil
+        case .codex: return executablePath(named: "codex") != nil
+        case .gemini: return executablePath(named: "gemini") != nil
+        case .customAPI: return !customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    static var claudePath: String {
+        executablePath(named: "claude", overrideKey: "claudePath", extraCandidates: ["\(NSHomeDirectory())/.claude/local/claude"]) ?? "claude"
+    }
+
+    /// Working directory for headless assistant runs; screenshots live under it.
     static var supportDir: URL {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Hands", isDirectory: true)

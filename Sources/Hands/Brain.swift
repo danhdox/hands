@@ -31,11 +31,12 @@ struct Situation {
     var otherAgents: [String]     // "#2: tidy the Downloads folder (working)"
 }
 
-/// Runs headless Claude Code (`claude -p`) so Hands gets the user's own CLAUDE.md,
-/// skills and plan. Read-only tools only, no MCP servers. One Brain per agent.
+/// Runs the active AI assistant backend (Claude Code, Antigravity, Codex, Gemini CLI,
+/// or an OpenAI-compatible HTTP API). One Brain per agent.
 final class Brain {
     private var process: Process?
     private var session: String?
+    private var apiMessages: [[String: Any]] = []
     private let lock = NSLock()
 
     func cancel() {
@@ -122,7 +123,22 @@ final class Brain {
     }
 
     @MainActor func ask(question: String, shot: Shot?, elements: [AXItem], situation: Situation) async throws -> Reply {
-        let prompt = Brain.buildPrompt(question: question, shot: shot, elements: elements, situation: situation, firstStep: session == nil)
+        let prompt = Brain.buildPrompt(question: question, shot: shot, elements: elements, situation: situation, firstStep: session == nil && apiMessages.isEmpty)
+        switch Config.backend {
+        case .claude:
+            return try await askClaude(prompt: prompt)
+        case .agy:
+            return try await askAgy(prompt: prompt)
+        case .codex:
+            return try await askCodex(prompt: prompt, shot: shot)
+        case .gemini:
+            return try await askGemini(prompt: prompt)
+        case .customAPI:
+            return try await askCustomAPI(prompt: prompt, shot: shot)
+        }
+    }
+
+    @MainActor private func askClaude(prompt: String) async throws -> Reply {
         var args = [
             "-p", prompt,
             "--model", Config.model,
@@ -135,15 +151,161 @@ final class Brain {
         ]
         if let session { args += ["--resume", session] }
 
-        let output = try await run(args: args)
-        let (reply, sessionID) = try Brain.parse(output)
+        let (output, _, _) = try await runProcess(executable: Config.claudePath, args: args, name: "Claude Code")
+        let (reply, sessionID) = try Brain.parseStreamJSON(output, assistantName: "Claude Code")
         if let sessionID { session = sessionID }
         return reply
     }
 
-    private func run(args: [String]) async throws -> Data {
+    @MainActor private func askAgy(prompt: String) async throws -> Reply {
+        guard let agy = Config.executablePath(named: "agy") else {
+            throw HandsError.message("Antigravity CLI (agy) was not found.")
+        }
+        let fullPrompt = session == nil ? "\(Brain.systemPrompt)\n\n\(prompt)" : prompt
+        var args = [
+            "-p", fullPrompt,
+            "--output-format", "stream-json",
+            "--json-schema", Brain.schema,
+            "--disable-slash-commands",
+        ]
+        if !Config.model.isEmpty { args += ["--model", Config.model] }
+        if let session { args += ["--conversation", session] }
+
+        let (output, errData, _) = try await runProcess(executable: agy, args: args, name: "Antigravity")
+        if let (reply, sessionID) = try? Brain.parseStreamJSON(output, assistantName: "Antigravity") {
+            if let sessionID { session = sessionID }
+            return reply
+        }
+        let raw = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let reply = Brain.decodeLoose(raw) { return reply }
+        let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        throw HandsError.message(raw.isEmpty ? (errText.isEmpty ? "Antigravity returned no answer." : errText) : raw)
+    }
+
+    @MainActor private func askCodex(prompt: String, shot: Shot?) async throws -> Reply {
+        guard let codex = Config.executablePath(named: "codex") else {
+            throw HandsError.message("Codex CLI was not found.")
+        }
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("hands-codex-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        let schemaPrompt = """
+        \(session == nil ? Brain.systemPrompt + "\n\n" : "")\(prompt)
+
+        Respond ONLY with a valid JSON object matching this schema (no markdown fences, no extra text):
+        \(Brain.schema)
+        """
+        var args = ["exec"]
+        if session != nil {
+            args += ["resume", "--skip-git-repo-check", "--json", "-o", outURL.path]
+        } else {
+            args += ["--skip-git-repo-check", "-s", "read-only", "--json", "-o", outURL.path]
+        }
+        if !Config.model.isEmpty, Config.model != "default" { args += ["-m", Config.model] }
+        if let shot { args += ["-i", shot.url.path] }
+        if let session { args.append(session) }
+        args.append(schemaPrompt)
+
+        let (output, errData, status) = try await runProcess(executable: codex, args: args, name: "Codex")
+        let events = String(decoding: output, as: UTF8.self)
+        for line in events.split(separator: "\n") {
+            if let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+               let tid = obj["thread_id"] as? String {
+                session = tid
+            }
+        }
+        let message = (try? String(contentsOf: outURL, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let reply = Brain.decodeLoose(message) { return reply }
+        if !message.isEmpty { return Reply(say: message, marks: []) }
+        let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        throw HandsError.message(status != 0 && !errText.isEmpty ? errText : "Codex returned no answer.")
+    }
+
+    @MainActor private func askGemini(prompt: String) async throws -> Reply {
+        guard let gemini = Config.executablePath(named: "gemini") else {
+            throw HandsError.message("Gemini CLI was not found.")
+        }
+        let fullPrompt = """
+        \(Brain.systemPrompt)
+
+        \(prompt)
+
+        Respond ONLY with a valid JSON object matching this schema:
+        \(Brain.schema)
+        """
+        var args = ["-p", fullPrompt, "-o", "json"]
+        if !Config.model.isEmpty, Config.model != "default" { args += ["-m", Config.model] }
+        let (output, errData, _) = try await runProcess(executable: gemini, args: args, name: "Gemini")
+        let raw = String(decoding: output, as: UTF8.self)
+        if let obj = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
+           let resp = obj["response"] as? String,
+           let reply = Brain.decodeLoose(resp) {
+            return reply
+        }
+        if let reply = Brain.decodeLoose(raw) { return reply }
+        let plain = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !plain.isEmpty { return Reply(say: plain, marks: []) }
+        let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        throw HandsError.message(errText.isEmpty ? "Gemini returned no answer." : errText)
+    }
+
+    @MainActor private func askCustomAPI(prompt: String, shot: Shot?) async throws -> Reply {
+        var rawURL = Config.customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if rawURL.isEmpty { rawURL = "http://127.0.0.1:11434/v1/chat/completions" }
+        if !rawURL.hasSuffix("/chat/completions") {
+            rawURL = rawURL.hasSuffix("/") ? rawURL + "chat/completions" : rawURL + "/chat/completions"
+        }
+        guard let url = URL(string: rawURL) else {
+            throw HandsError.message("Invalid custom API URL: \(rawURL)")
+        }
+        if apiMessages.isEmpty {
+            apiMessages.append([
+                "role": "system",
+                "content": "\(Brain.systemPrompt)\n\nRespond ONLY with a valid JSON object matching this schema:\n\(Brain.schema)",
+            ])
+        }
+        var userContent: [[String: Any]] = [["type": "text", "text": prompt]]
+        if let shot, let imgData = try? Data(contentsOf: shot.url) {
+            userContent.append([
+                "type": "image_url",
+                "image_url": ["url": "data:image/jpeg;base64,\(imgData.base64EncodedString())"],
+            ])
+        }
+        apiMessages.append(["role": "user", "content": userContent])
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 120
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let key = Config.customAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        let model = Config.customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body: [String: Any] = [
+            "model": model.isEmpty ? "llama3.2-vision" : model,
+            "messages": apiMessages,
+            "response_format": ["type": "json_object"],
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+            let msg = String(decoding: data, as: UTF8.self)
+            throw HandsError.message("API error \(http.statusCode): \(msg.prefix(180))")
+        }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = obj["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let content = message["content"] as? String else {
+            throw HandsError.message("Custom API returned an unreadable response.")
+        }
+        apiMessages.append(["role": "assistant", "content": content])
+        if let reply = Brain.decodeLoose(content) { return reply }
+        return Reply(say: content.trimmingCharacters(in: .whitespacesAndNewlines), marks: [])
+    }
+
+    private func runProcess(executable: String, args: [String], name: String) async throws -> (Data, Data, Int32) {
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: Config.claudePath)
+        proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = args
         proc.currentDirectoryURL = Config.supportDir
         var env = ProcessInfo.processInfo.environment
@@ -152,8 +314,9 @@ final class Brain {
         for k in env.keys where k.hasPrefix("CLAUDECODE") || k.hasPrefix("CLAUDE_CODE_") { env[k] = nil }
         proc.environment = env
         let out = Pipe()
+        let err = Pipe()
         proc.standardOutput = out
-        proc.standardError = Pipe()
+        proc.standardError = err
         proc.standardInput = FileHandle.nullDevice
 
         lock.withLock { process = proc }
@@ -164,40 +327,52 @@ final class Brain {
                 do {
                     try proc.run()
                 } catch {
-                    c.resume(throwing: HandsError.message("Couldn't start Claude Code at \(Config.claudePath)."))
+                    c.resume(throwing: HandsError.message("Couldn't start \(name) at \(executable)."))
                     return
                 }
                 let timeout = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
                 let data = out.fileHandleForReading.readDataToEndOfFile()
+                let errData = err.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
                 timeout.cancel()
-                if proc.terminationReason == .uncaughtSignal || (data.isEmpty && proc.terminationStatus != 0) {
+                if proc.terminationReason == .uncaughtSignal || (data.isEmpty && proc.terminationStatus != 0 && errData.isEmpty) {
                     c.resume(throwing: HandsError.message("Stopped."))
                 } else {
-                    c.resume(returning: data)
+                    c.resume(returning: (data, errData, proc.terminationStatus))
                 }
             }
         }
     }
 
-    /// Parses stream-json output: takes the final `result` event.
-    static func parse(_ data: Data) throws -> (Reply, String?) {
+    /// Parses stream-json output: takes the final `result` event, or falls back to scanning NDJSON lines.
+    static func parseStreamJSON(_ data: Data, assistantName: String) throws -> (Reply, String?) {
         let text = String(decoding: data, as: UTF8.self)
+        var objs: [[String: Any]] = []
         var result: [String: Any]?
         var sessionID: String?
         for line in text.split(separator: "\n") {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
-            if let s = obj["session_id"] as? String { sessionID = s }
+            objs.append(obj)
+            if let s = (obj["session_id"] as? String) ?? (obj["conversation_id"] as? String) { sessionID = s }
             if obj["type"] as? String == "result" { result = obj }
         }
-        guard let result else { throw HandsError.message("Claude Code returned no answer.") }
+        guard let result else {
+            for obj in objs.reversed() {
+                for key in ["result", "text", "content", "message"] {
+                    if let s = obj[key] as? String, let reply = decodeLoose(s) {
+                        return (reply, sessionID)
+                    }
+                }
+            }
+            throw HandsError.message("\(assistantName) returned no answer.")
+        }
         let resultText = result["result"] as? String ?? ""
         if result["is_error"] as? Bool == true {
             if resultText.localizedCaseInsensitiveContains("authenticat") || resultText.localizedCaseInsensitiveContains("login") {
-                throw HandsError.message("Claude Code is signed out. Run claude in Terminal and type /login.")
+                throw HandsError.message("\(assistantName) is signed out. Sign in via Terminal and try again.")
             }
-            throw HandsError.message(resultText.isEmpty ? "Claude Code hit an error." : resultText)
+            throw HandsError.message(resultText.isEmpty ? "\(assistantName) hit an error." : resultText)
         }
         if let structured = result["structured_output"],
            let d = try? JSONSerialization.data(withJSONObject: structured),

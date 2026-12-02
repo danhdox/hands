@@ -100,14 +100,17 @@ final class ToolHost {
     private var looks: [CGWindowID: Look] = [:]
     private let cursor = AgentCursor(color: .systemOrange)
     private let overlay = OverlayController()
+    private let clickOverlay = OverlayController()
     private let hud: Buddy
     private let speaker: Speaker
     private var hideCursor: DispatchWorkItem?
+    private var hideClickOverlay: DispatchWorkItem?
 
     init(hud: Buddy, speaker: Speaker) {
         self.hud = hud
         self.speaker = speaker
         overlay.color = .systemOrange
+        clickOverlay.color = .systemOrange
     }
 
     func handle(_ req: [String: Any]) async -> [String: Any] {
@@ -214,11 +217,16 @@ final class ToolHost {
                 ctx = ActionContext(pid: w.pid, windowID: w.id, shot: look.shot, items: look.items)
                 notes.append("switched to window \(w.id)")
             default:
-                if let t = ActionRunner.target(of: action, in: ctx), Windows.find(ctx.windowID ?? 0)?.onScreen ?? (ctx.windowID == nil) {
+                let onScreen = Windows.find(ctx.windowID ?? 0)?.onScreen ?? (ctx.windowID == nil)
+                if let t = ActionRunner.target(of: action, in: ctx), onScreen {
                     hideCursor?.cancel()
                     cursor.move(to: t)
-                    try await Task.sleep(nanoseconds: 300_000_000)
+                    cursor.say(actionLabel(for: action, in: ctx))
+                    try await Task.sleep(nanoseconds: 420_000_000)
                     cursor.tap()
+                    if ["click", "double_click", "right_click"].contains(action.type) {
+                        flashClickRing(at: t)
+                    }
                 }
                 do {
                     notes.append(try await ActionRunner.perform(action, in: ctx))
@@ -234,10 +242,31 @@ final class ToolHost {
         return ["text": notes.joined(separator: "\n") + "\nElement ids are now stale; call hands_look to check the result."]
     }
 
+    private func actionLabel(for action: Action, in ctx: ActionContext) -> String {
+        let item = action.element.flatMap { id in ctx.items.first { $0.id == id } }
+        let target = item.map { $0.title.isEmpty ? $0.role : "\"\($0.title.prefix(28))\"" }
+        switch action.type {
+        case "click": return target.map { "Clicking \($0)" } ?? "Clicking"
+        case "double_click": return target.map { "Double-clicking \($0)" } ?? "Double-clicking"
+        case "right_click": return target.map { "Right-clicking \($0)" } ?? "Right-clicking"
+        case "type", "set_value": return target.map { "Typing in \($0)" } ?? "Typing"
+        case "scroll": return "Scrolling"
+        default: return action.type.capitalized
+        }
+    }
+
+    private func flashClickRing(at point: CGPoint) {
+        hideClickOverlay?.cancel()
+        clickOverlay.show([ResolvedMark(kind: .ring, rect: CGRect(origin: point, size: .zero))])
+        let work = DispatchWorkItem { [weak self] in self?.clickOverlay.clear() }
+        hideClickOverlay = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: work)
+    }
+
     private func scheduleCursorHide() {
         let work = DispatchWorkItem { [weak self] in self?.cursor.hide() }
         hideCursor = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
     }
 
     private func waitForWindow(_ pid: pid_t) async throws -> WindowInfo? {
@@ -271,14 +300,14 @@ final class ToolHost {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.overlay.clear() }
         if let text = args["say"] as? String, !text.isEmpty {
             if let first = resolved.first(where: { $0.kind != .note }) { hud.point(at: first.anchor) }
-            hud.show("Claude", text, autoHideAfter: seconds)
+            hud.show("Hands", text, autoHideAfter: seconds)
         }
         return ["text": "Drew \(resolved.count) mark(s) for \(Int(seconds)) s."]
     }
 
     private func say(_ args: [String: Any]) -> [String: Any] {
         let text = args["text"] as? String ?? ""
-        hud.show("Claude", text, autoHideAfter: max(5, Double(text.count) / 15))
+        hud.show("Hands", text, autoHideAfter: max(5, Double(text.count) / 15))
         if args["speak"] as? Bool == true { speaker.speak(text) }
         return ["text": "Shown to the user."]
     }

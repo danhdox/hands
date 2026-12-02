@@ -323,6 +323,7 @@ final class AgentCursor {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
@@ -435,7 +436,14 @@ final class AgentCursor {
         goal = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)
         if position == nil {
             let m = NSEvent.mouseLocation
-            appear(at: CGPoint(x: m.x + 40, y: m.y - 40))
+            var start = CGPoint(x: m.x + 40, y: m.y - 40)
+            let dx = start.x - goal.x, dy = start.y - goal.y
+            let dist = hypot(dx, dy)
+            if dist > 450 {
+                let scale = 220 / dist
+                start = CGPoint(x: goal.x + dx * scale, y: goal.y + dy * scale)
+            }
+            appear(at: start)
         }
         startTimer()
     }
