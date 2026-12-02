@@ -98,22 +98,50 @@ private final class ResultBox: @unchecked Sendable { var value: [String: Any] = 
 final class ToolHost {
     private struct Look { let shot: Shot; let items: [AXItem]; let pid: pid_t }
     private var looks: [CGWindowID: Look] = [:]
-    private let cursor = AgentCursor(color: .systemOrange)
+    /// One pointer per calling agent (each MCP connection), badged and coloured for that agent.
+    private struct Seat { let cursor: AgentCursor; let identity: AgentIdentity; let color: NSColor; var hide: DispatchWorkItem? }
+    private var seats: [String: Seat] = [:]
+    private var current = "default"
     private let overlay = OverlayController()
-    private let clickOverlay = OverlayController()
     private let hud: Buddy
     private let speaker: Speaker
-    private var hideCursor: DispatchWorkItem?
-    private var hideClickOverlay: DispatchWorkItem?
+
+    private var cursor: AgentCursor { seat().cursor }
+    private var color: NSColor { seat().color }
 
     init(hud: Buddy, speaker: Speaker) {
         self.hud = hud
         self.speaker = speaker
-        overlay.color = .systemOrange
-        clickOverlay.color = .systemOrange
+    }
+
+    /// The calling agent's seat, created on first use. A second agent of the same kind (two Claude
+    /// sessions at once) gets a shifted shade and a number, so the two pointers never look alike.
+    private func seat() -> Seat {
+        if let s = seats[current] { return s }
+        return seats[current] ?? Seat(cursor: AgentCursor(color: .systemOrange), identity: AgentIdentity.resolve(client: nil, hostApp: nil), color: .systemOrange)
+    }
+
+    private func takeSeat(_ agent: [String: Any]?) {
+        let session = agent?["session"] as? String ?? "default"
+        current = session
+        guard seats[session] == nil else { return }
+        let base = AgentIdentity.resolve(client: agent?["client"] as? String, hostApp: agent?["host"] as? String)
+        let twins = seats.values.filter { $0.identity.key == base.key && $0.cursor.isVisible }.count
+        var color = base.color
+        var identity = base
+        if twins > 0, let c = base.color.usingColorSpace(.sRGB) {
+            var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
+            color = NSColor(hue: (h + 0.08 * CGFloat(twins)).truncatingRemainder(dividingBy: 1), saturation: sat, brightness: b, alpha: 1)
+            identity = AgentIdentity(key: base.key, name: "\(base.name) \(twins + 1)", color: color, icon: base.icon)
+        }
+        seats[session] = Seat(cursor: AgentCursor(color: color, identity: identity), identity: identity, color: color)
+        // forget seats of agents that have gone quiet
+        for (k, v) in seats where k != session && !v.cursor.isVisible && seats.count > 8 { seats[k] = nil }
     }
 
     func handle(_ req: [String: Any]) async -> [String: Any] {
+        takeSeat(req["agent"] as? [String: Any])
         let args = req["args"] as? [String: Any] ?? [:]
         do {
             switch req["tool"] as? String ?? "" {
@@ -170,7 +198,17 @@ final class ToolHost {
     private func look(_ args: [String: Any]) async throws -> [String: Any] {
         let w = window(for: args)
         if (args["window_id"] != nil || args["app"] != nil) && w == nil { throw HandsError.message("No such window. Call hands_windows.") }
+        if let w, w.onScreen {
+            // Show the agent reading this window: its pointer goes there and a light sweeps across it.
+            seats[current]?.hide?.cancel()
+            cursor.move(to: CGPoint(x: w.frame.minX + min(140, w.frame.width / 3), y: w.frame.minY + min(70, w.frame.height / 4)))
+            cursor.say("Looking at \(w.app)")
+            ActionFX.shared.scan(w.frame, color: color)
+        } else if let w {
+            if cursor.isVisible { cursor.say("Looking at \(w.app) · other desktop") }
+        }
         let (id, look) = try await capture(w)
+        scheduleCursorHide()
         var t = id == 0 ? "Whole display under the user's mouse" : "Window \(id): \(w!.app) \"\(w!.title)\""
         t += ", screenshot \(Int(look.shot.pixelSize.width))x\(Int(look.shot.pixelSize.height)) px.\n"
         if look.items.isEmpty {
@@ -217,20 +255,14 @@ final class ToolHost {
                 ctx = ActionContext(pid: w.pid, windowID: w.id, shot: look.shot, items: look.items)
                 notes.append("switched to window \(w.id)")
             default:
-                let onScreen = Windows.find(ctx.windowID ?? 0)?.onScreen ?? (ctx.windowID == nil)
-                if let t = ActionRunner.target(of: action, in: ctx), onScreen {
-                    hideCursor?.cancel()
-                    cursor.move(to: t)
-                    cursor.say(actionLabel(for: action, in: ctx))
-                    try await Task.sleep(nanoseconds: 420_000_000)
-                    cursor.tap()
-                    if ["click", "double_click", "right_click"].contains(action.type) {
-                        flashClickRing(at: t)
-                    }
-                }
+                seats[current]?.hide?.cancel()
+                let shown = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
+                                                            label: ActionFeedback.label(for: action, in: ctx))
                 do {
                     notes.append(try await ActionRunner.perform(action, in: ctx))
+                    ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: nil)
                 } catch {
+                    ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: error.localizedDescription)
                     notes.append("FAILED \(action.type): \(error.localizedDescription)")
                     scheduleCursorHide()
                     return ["text": notes.joined(separator: "\n") + "\nStopped at the failure. Call hands_look to see the window now."]
@@ -242,31 +274,13 @@ final class ToolHost {
         return ["text": notes.joined(separator: "\n") + "\nElement ids are now stale; call hands_look to check the result."]
     }
 
-    private func actionLabel(for action: Action, in ctx: ActionContext) -> String {
-        let item = action.element.flatMap { id in ctx.items.first { $0.id == id } }
-        let target = item.map { $0.title.isEmpty ? $0.role : "\"\($0.title.prefix(28))\"" }
-        switch action.type {
-        case "click": return target.map { "Clicking \($0)" } ?? "Clicking"
-        case "double_click": return target.map { "Double-clicking \($0)" } ?? "Double-clicking"
-        case "right_click": return target.map { "Right-clicking \($0)" } ?? "Right-clicking"
-        case "type", "set_value": return target.map { "Typing in \($0)" } ?? "Typing"
-        case "scroll": return "Scrolling"
-        default: return action.type.capitalized
-        }
-    }
-
-    private func flashClickRing(at point: CGPoint) {
-        hideClickOverlay?.cancel()
-        clickOverlay.show([ResolvedMark(kind: .ring, rect: CGRect(origin: point, size: .zero))])
-        let work = DispatchWorkItem { [weak self] in self?.clickOverlay.clear() }
-        hideClickOverlay = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: work)
-    }
-
+    /// The pointer stays a few seconds after the agent's last call, so the user can see where it was.
     private func scheduleCursorHide() {
-        let work = DispatchWorkItem { [weak self] in self?.cursor.hide() }
-        hideCursor = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
+        let c = cursor
+        let work = DispatchWorkItem { c.hide() }
+        seats[current]?.hide?.cancel()
+        seats[current]?.hide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
     }
 
     private func waitForWindow(_ pid: pid_t) async throws -> WindowInfo? {
@@ -295,6 +309,7 @@ final class ToolHost {
         if let cached = looks[id] { look = cached } else { look = try await capture(id == 0 ? nil : Windows.find(id)).1 }
         let ctx = ActionContext(pid: look.pid, windowID: id == 0 ? nil : id, shot: look.shot, items: look.items)
         let resolved = Agent.resolve(Reply(say: "", marks: marks), ctx: ctx)
+        overlay.color = color
         overlay.show(resolved)
         let seconds = (args["seconds"] as? NSNumber)?.doubleValue ?? 10
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.overlay.clear() }
@@ -318,7 +333,7 @@ final class ToolHost {
 enum MCPBridge {
     static let instructions = """
     Hands lets you see and use the user's Mac in the background. Their mouse pointer and keyboard focus are never moved; \
-    you get your own orange pointer. Typical loop: hands_windows -> hands_look (window_id) -> hands_act -> hands_look to check. \
+    you get your own pointer, badged with your app's icon and in your colour, so the user can see which agent is doing what. Typical loop: hands_windows -> hands_look (window_id) -> hands_act -> hands_look to check. \
     Element ids come from the latest hands_look of that window; prefer them, menu actions and set_value over x,y clicks. \
     Apps that draw their own UI (some pro video and 3D apps, games) may ignore background clicks. Use hands_draw/hands_say to show the user things. \
     Never approve macOS permission prompts, type passwords or secrets, or buy, pay or move money; confirm with the user in chat before \
@@ -328,13 +343,15 @@ enum MCPBridge {
     static let actionSchema: [String: Any] = [
         "type": "object", "required": ["type"],
         "properties": [
-            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait"]],
+            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait"]],
             "element": ["type": "integer", "description": "Element id from the latest hands_look of this window"],
             "x": ["type": "number", "description": "Screenshot pixels"], "y": ["type": "number"],
             "text": ["type": "string", "description": "Text for type/set_value, menu path like \"File > New\", or app name for open_app"],
             "keys": ["type": "string", "description": "Key combo like cmd+s, return, escape"],
             "dy": ["type": "number", "description": "Scroll lines, positive is down"],
             "window": ["type": "integer", "description": "Window id for use_window"],
+            "to": ["type": "integer", "description": "drag: element id to drop on"],
+            "x2": ["type": "number", "description": "drag: drop point, screenshot pixels"], "y2": ["type": "number"],
         ],
     ]
 
@@ -359,7 +376,7 @@ enum MCPBridge {
              "inputSchema": ["type": "object", "properties": [:]]],
             ["name": "hands_look", "description": "Screenshot one window (even covered or on another desktop) or the display, plus its clickable elements with ids.",
              "inputSchema": ["type": "object", "properties": target]],
-            ["name": "hands_act", "description": "Do actions in a window in the background without moving the user's mouse: click/type/set_value/key/menu/scroll/open_app/use_window/wait. Coordinates are pixels of the latest hands_look of that window.",
+            ["name": "hands_act", "description": "Do actions in a window in the background without moving the user's mouse: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait. Each action is shown on screen with your own pointer (click rings, drag trails, keycaps, typed text). Coordinates are pixels of the latest hands_look of that window.",
              "inputSchema": ["type": "object", "required": ["actions"],
                              "properties": target.merging(["actions": ["type": "array", "items": actionSchema]]) { a, _ in a }]],
             ["name": "hands_open_app", "description": "Open an app in the background (it doesn't come in front of the user's work) and return its windows.",
@@ -375,6 +392,27 @@ enum MCPBridge {
         ]
     }
 
+    /// Who this MCP session is: the client's own name from `initialize`, and the app it runs inside.
+    nonisolated(unsafe) private static var clientName: String?
+    private static let hostApp: String? = ancestorApp()
+
+    /// The nearest app bundle among this process's ancestors, skipping terminals (whose icon says nothing).
+    private static func ancestorApp() -> String? {
+        let terminals: Set<String> = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
+                                      "net.kovidgoyal.kitty", "com.github.wez.wezterm", "io.alacritty"]
+        var pid = getppid()
+        for _ in 0..<16 where pid > 1 {
+            if let app = NSRunningApplication(processIdentifier: pid), let url = app.bundleURL, url.pathExtension == "app" {
+                return terminals.contains(app.bundleIdentifier ?? "") ? nil : url.path
+            }
+            var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+            var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+            guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { break }
+            pid = info.kp_eproc.e_ppid
+        }
+        return nil
+    }
+
     static func run() -> Never {
         while let line = readLine(strippingNewline: true) {
             guard let msg = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
@@ -383,6 +421,7 @@ enum MCPBridge {
             let params = msg["params"] as? [String: Any] ?? [:]
             switch method {
             case "initialize":
+                clientName = (params["clientInfo"] as? [String: Any])?["name"] as? String
                 reply(id, result: [
                     "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                     "capabilities": ["tools": [:]],
@@ -396,7 +435,10 @@ enum MCPBridge {
             case "tools/call":
                 let name = (params["name"] as? String ?? "").replacingOccurrences(of: "hands_", with: "")
                 let args = params["arguments"] as? [String: Any] ?? [:]
-                let res = call(["tool": name, "args": args])
+                var agent: [String: Any] = ["session": "\(getpid())"]
+                if let clientName { agent["client"] = clientName }
+                if let hostApp { agent["host"] = hostApp }
+                let res = call(["tool": name, "args": args, "agent": agent])
                 var content: [[String: Any]] = []
                 if let text = res["text"] as? String { content.append(["type": "text", "text": text]) }
                 if let img = res["image"] as? String, !img.isEmpty { content.append(["type": "image", "data": img, "mimeType": "image/jpeg"]) }

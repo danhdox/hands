@@ -37,7 +37,7 @@ final class Agent: ObservableObject, Identifiable {
         self.color = color ?? Agent.palette[(id - 1) % Agent.palette.count]
         pid = app?.processIdentifier
         if let pid { windowID = Windows.front(of: pid)?.id }
-        cursor = AgentCursor(color: self.color)
+        cursor = AgentCursor(color: self.color, identity: AgentIdentity.forBackend(Config.backend))
         overlay.color = self.color
     }
 
@@ -222,12 +222,16 @@ final class Agent: ObservableObject, Identifiable {
             windowID = w.id
             return w.title.isEmpty ? "switched to \(w.app)" : "switched to \(w.app) \"\(w.title)\""
         default:
-            if let t = ActionRunner.target(of: action, in: ctx), Windows.find(ctx.windowID ?? 0)?.onScreen ?? true {
-                cursor.move(to: t)
-                try await Task.sleep(nanoseconds: 380_000_000)
-                cursor.tap()
+            // Show it on screen first (move there, then the click ring, drag trail, keycap, typed text…).
+            let shown = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
+                                                        label: ActionFeedback.label(for: action, in: ctx))
+            let note: String
+            do { note = try await ActionRunner.perform(action, in: ctx) }
+            catch {
+                ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: error.localizedDescription)
+                throw error
             }
-            let note = try await ActionRunner.perform(action, in: ctx)
+            ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: nil)
             // Commands that make a new window: follow it.
             let lower = ((action.text ?? "") + (action.keys ?? "")).lowercased()
             if (action.type == "menu" && lower.contains("new")) || lower == "cmd+n" {
@@ -306,6 +310,13 @@ final class AgentCursor {
     private let bodyLabel = NSTextField(wrappingLabelWithString: "")
     private let dot = NSView()
     private let color: NSColor
+    let identity: AgentIdentity?
+    private let badge: NSView
+    private var cardBlur: NSView?
+    private var cardSheen: NSView?
+    private var grabbing = false
+    private var needsTransform = false
+    private var typeTimer: Timer?
     private var timer: Timer?
     private var position: CGPoint?          // tip, Cocoa global (bottom-left origin)
     private var goal: CGPoint = .zero
@@ -315,8 +326,10 @@ final class AgentCursor {
     private let tip = CGPoint(x: 340, y: 230)   // where the tip sits inside the panel
     private var cardOnLeft = false
 
-    init(color: NSColor) {
+    /// `identity` badges the pointer with the agent's icon and themes its card (Claude, Codex, Antigravity…).
+    init(color: NSColor, identity: AgentIdentity? = nil) {
         self.color = color
+        self.identity = identity
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
         panel.isOpaque = false
@@ -335,38 +348,93 @@ final class AgentCursor {
         root.layer?.addSublayer(arrow)
 
         titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.textColor = identity == nil ? .secondaryLabelColor : color.blended(withFraction: 0.25, of: .black) ?? color
         bodyLabel.font = .systemFont(ofSize: 13, weight: .regular)
         bodyLabel.textColor = .labelColor
         bodyLabel.maximumNumberOfLines = 8
         dot.wantsLayer = true
         dot.layer?.backgroundColor = color.cgColor
         dot.layer?.cornerRadius = 3.5
-        if #available(macOS 26.0, *) {
-            let g = NSGlassEffectView()
-            g.cornerRadius = 14
-            let inner = NSView()
-            [dot, titleLabel, bodyLabel].forEach(inner.addSubview)
-            g.contentView = inner
-            card = g
-        } else {
-            let v = NSVisualEffectView()
-            v.material = .popover
-            v.state = .active
-            v.wantsLayer = true
-            v.layer?.cornerRadius = 14
-            [dot, titleLabel, bodyLabel].forEach(v.addSubview)
-            card = v
-        }
+        // Frosted glass with no rim: the background blurs through, the edge is defined only by a soft shadow.
+        let shell = NSView()                       // carries the shadow
+        shell.wantsLayer = true
+        shell.shadow = {
+            let sh = NSShadow()
+            sh.shadowColor = NSColor.black.withAlphaComponent(0.14)
+            sh.shadowBlurRadius = 14
+            sh.shadowOffset = NSSize(width: 0, height: -4)
+            return sh
+        }()
+        let v = NSVisualEffectView()               // the blur, clipped to the rounded shape
+        v.material = .popover
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.wantsLayer = true
+        v.layer?.cornerRadius = 14
+        v.layer?.cornerCurve = .continuous
+        v.layer?.masksToBounds = true
+        v.autoresizingMask = [.width, .height]
+        let sheen = NSView()                       // a light wash so it reads as clear glass, not grey
+        sheen.wantsLayer = true
+        sheen.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        sheen.autoresizingMask = [.width, .height]
+        v.addSubview(sheen)
+        shell.addSubview(v)
+        [dot, titleLabel, bodyLabel].forEach(shell.addSubview)
+        card = shell
+        cardBlur = v
+        cardSheen = sheen
         card.isHidden = true
         root.addSubview(card)
+
+        // The agent's badge: its mark alone, in its colour, riding just behind the pointer.
+        let disc = NSImageView(frame: NSRect(x: tip.x + 14, y: tip.y - 44, width: 20, height: 20))
+        disc.image = identity?.mark
+        disc.imageScaling = .scaleProportionallyUpOrDown
+        disc.wantsLayer = true
+        disc.shadow = {
+            let sh = NSShadow()
+            sh.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            sh.shadowBlurRadius = 2
+            sh.shadowOffset = NSSize(width: 0, height: -1)
+            return sh
+        }()
+        disc.isHidden = identity == nil
+        badge = disc
+        root.addSubview(disc)
         panel.contentView = root
+    }
+
+    /// Holding something (a drag): the pointer tightens slightly until let go.
+    func grab(_ on: Bool) {
+        grabbing = on
+        needsTransform = true
+        startTimer()
+    }
+
+    /// Shows the text being typed in the pointer's card, character by character.
+    func typeOut(_ text: String) {
+        typeTimer?.invalidate()
+        let chars = Array(text.prefix(80))
+        guard !chars.isEmpty else { return }
+        var n = 0
+        let step = min(0.035, 1.1 / Double(chars.count))
+        let t = Timer(timeInterval: step, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                n += 1
+                self.say("Typing “" + String(chars.prefix(n)) + (n < chars.count ? "▍" : "”"))
+                if n >= chars.count { timer.invalidate() }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        typeTimer = t
     }
 
     var isVisible: Bool { position != nil }
 
     /// A one-line status while working.
-    func say(_ text: String) { layoutCard(title: nil, body: text, maxLines: 2) }
+    func say(_ text: String) { layoutCard(title: identity?.name, body: text, maxLines: 2) }
 
     /// A reply or question, shown beside the pointer and left up long enough to read.
     func present(title: String, _ text: String, at cgPoint: CGPoint?, linger: TimeInterval?) {
@@ -404,14 +472,16 @@ final class AgentCursor {
         titleLabel.stringValue = title ?? ""
         titleLabel.sizeToFit()
         titleLabel.isHidden = title == nil
-        dot.isHidden = title == nil
+        dot.isHidden = title == nil || identity != nil
         let w = max(bodyW, title == nil ? 0 : titleLabel.frame.width + 14) + pad * 2
         let h = bodyH + headerH + pad * 2 - 4
         bodyLabel.frame = NSRect(x: pad, y: pad - 3, width: bodyW, height: bodyH)
         dot.frame = NSRect(x: pad, y: h - pad - 9, width: 7, height: 7)
-        titleLabel.frame = NSRect(x: pad + 12, y: h - pad - 13, width: titleLabel.frame.width + 4, height: 15)
-        let x = cardOnLeft ? tip.x - 14 - w : tip.x + 20
+        titleLabel.frame = NSRect(x: identity == nil ? pad + 12 : pad, y: h - pad - 13, width: titleLabel.frame.width + 4, height: 15)
+        let x = cardOnLeft ? tip.x - 14 - w : tip.x + (identity == nil ? 20 : 44)
         card.frame = NSRect(x: x, y: tip.y - 22 - h, width: w, height: h)
+        cardBlur?.frame = NSRect(x: 0, y: 0, width: w, height: h)
+        cardSheen?.frame = NSRect(x: 0, y: 0, width: w, height: h)
         if card.isHidden {
             card.isHidden = false
             card.alphaValue = 0
@@ -491,7 +561,8 @@ final class AgentCursor {
         while delta > .pi { delta -= 2 * .pi }
         while delta < -.pi { delta += 2 * .pi }
         let turning = abs(delta) > 0.002
-        guard moving || turning else { return }
+        guard moving || turning || needsTransform else { return }
+        needsTransform = false
         angle += delta * (moving ? 0.2 : 0.12)
         if moving {
             p.x += dx * 0.16
@@ -501,7 +572,7 @@ final class AgentCursor {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        arrow.setAffineTransform(CGAffineTransform(rotationAngle: angle))
+        arrow.setAffineTransform(CGAffineTransform(rotationAngle: angle).scaledBy(x: grabbing ? 0.86 : 1, y: grabbing ? 0.86 : 1))
         CATransaction.commit()
     }
 
@@ -512,7 +583,7 @@ final class AgentCursor {
         let left = (screen?.visibleFrame.maxX ?? .greatestFiniteMagnitude) - p.x < 300
         if left != cardOnLeft {
             cardOnLeft = left
-            if !card.isHidden { card.frame.origin.x = left ? tip.x - 14 - card.frame.width : tip.x + 20 }
+            if !card.isHidden { card.frame.origin.x = left ? tip.x - 14 - card.frame.width : tip.x + (identity == nil ? 20 : 44) }
         }
         panel.setFrameOrigin(CGPoint(x: p.x - tip.x, y: p.y - tip.y))
     }

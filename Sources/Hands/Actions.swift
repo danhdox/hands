@@ -11,6 +11,9 @@ struct Action: Codable {
     var keys: String?         // for key, e.g. "cmd+s", "return"
     var dy: Double?           // for scroll, lines; positive scrolls down
     var window: Int?          // for use_window
+    var x2: Double?           // drag destination, screenshot pixels
+    var y2: Double?
+    var to: Int?              // drag destination element id (preferred over x2/y2)
 }
 
 /// Where an agent is working: one app, one window, and what it last saw there.
@@ -38,6 +41,15 @@ enum ActionRunner {
         return nil
     }
 
+    /// Where a drag lands, in global points.
+    static func dragTarget(of action: Action, in ctx: ActionContext) -> CGPoint? {
+        if let id = action.to, let item = ctx.items.first(where: { $0.id == id }) {
+            return CGPoint(x: item.frame.midX, y: item.frame.midY)
+        }
+        if let x = action.x2, let y = action.y2 { return ctx.shot.toGlobal(CGPoint(x: x, y: y)) }
+        return nil
+    }
+
     /// Performs one action. Returns a short past-tense note for the shared history.
     static func perform(_ action: Action, in ctx: ActionContext) async throws -> String {
         let item = action.element.flatMap { id in ctx.items.first { $0.id == id } }
@@ -49,6 +61,13 @@ enum ActionRunner {
             guard let point else { throw HandsError.message("I didn't know where to click.") }
             postClick(at: point, count: 1, right: false, ctx: ctx)
             return "clicked \(name)"
+        case "drag":
+            guard let from = point, let to = dragTarget(of: action, in: ctx) else {
+                throw HandsError.message("A drag needs a start (element or x,y) and an end (to or x2,y2).")
+            }
+            postDrag(from: from, to: to, ctx: ctx)
+            let dest = action.to.flatMap { id in ctx.items.first { $0.id == id } }.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
+            return "dragged \(name) to \(dest)"
         case "double_click":
             guard let point else { throw HandsError.message("I didn't know where to double-click.") }
             postClick(at: point, count: 2, right: false, ctx: ctx)
@@ -219,9 +238,19 @@ enum ActionRunner {
         if mismatch, NSRunningApplication(processIdentifier: ctx.pid)?.isActive == true {
             throw HandsError.message("You're using that app in another window right now, so I'll wait rather than take its focus.")
         }
+        // Making a window its app's main window also brings it forward, so only do it where the user
+        // can't see it happen: when the agent's window is on another desktop.
+        if mismatch, let id = ctx.windowID, Windows.find(id)?.onScreen == true {
+            throw HandsError.message("Typing there would bring that window forward on your screen, so I didn't. Use an element I can fill directly, or a menu.")
+        }
         if mismatch, let id = ctx.windowID,
            let ours = AXSnapshot.axWindow(pid: ctx.pid, windowID: id) {
-            restore = AXSnapshot.focusedWindow(pid: ctx.pid)
+            // Hand the main window back afterwards only if that one is also off this desktop;
+            // re-raising a window the user can see would change their screen.
+            if let prev = AXSnapshot.focusedWindow(pid: ctx.pid), let prevID = AXSnapshot.cgWindowID(of: prev),
+               Windows.find(prevID)?.onScreen == false {
+                restore = prev
+            }
             AXUIElementSetAttributeValue(ours, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(ours, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             usleep(150_000)
@@ -284,6 +313,30 @@ enum ActionRunner {
                 usleep(type == down ? 30_000 : 60_000)
             }
         }
+    }
+
+    /// Press, move in small steps, release: sent to the app alone, so the real pointer stays put.
+    /// Apps that only accept drags from the real mouse may ignore it.
+    static func postDrag(from a: CGPoint, to b: CGPoint, ctx: ActionContext) {
+        func post(_ type: CGEventType, _ p: CGPoint) {
+            guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return }
+            e.setIntegerValueField(.mouseEventClickState, value: 1)
+            if let w = ctx.windowID {
+                e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
+                e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
+            }
+            e.postToPid(ctx.pid)
+        }
+        post(.leftMouseDown, a)
+        usleep(60_000)
+        let steps = 18
+        for i in 1...steps {
+            let k = CGFloat(i) / CGFloat(steps)
+            post(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k))
+            usleep(14_000)
+        }
+        usleep(40_000)
+        post(.leftMouseUp, b)
     }
 
     static func scroll(lines: Double, at point: CGPoint, ctx: ActionContext) {

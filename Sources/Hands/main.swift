@@ -22,7 +22,23 @@ func runOverlayThenExit(_ marks: [ResolvedMark], seconds: TimeInterval = 6) {
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
 }
 
-if let wid = argValue("--ax-dump").flatMap(UInt32.init), let w = Windows.find(wid) {
+if let dir = argValue("--marks") {
+    // Developer: write each known agent's badge mark to <dir>/<name>.png, on white, for checking.
+    MainActor.assumeIsolated {
+        for client in ["claude-code", "codex-mcp-client", "antigravity", "gemini-cli", "grok", "muse", "cursor"] {
+            let id = AgentIdentity.resolve(client: client, hostApp: nil)
+            let img = NSImage(size: NSSize(width: 96, height: 96))
+            img.lockFocus()
+            NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 96, height: 96).fill()
+            id.mark.draw(in: NSRect(x: 16, y: 16, width: 64, height: 64))
+            img.unlockFocus()
+            if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(id.name).png"))
+            }
+        }
+    }
+    exit(0)
+} else if let wid = argValue("--ax-dump").flatMap(UInt32.init), let w = Windows.find(wid) {
     // Developer: print the raw accessibility tree of one window (role/subrole, settable value, frame, name).
     let app = AXUIElementCreateApplication(w.pid)
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)

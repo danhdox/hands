@@ -55,12 +55,18 @@ New Claude Code sessions then have these tools:
 |---|---|
 | `hands_windows` | Lists windows on every desktop |
 | `hands_look` | Takes a screenshot of one window (even covered or on another desktop) or the display, with its clickable elements |
-| `hands_act` | Clicks, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background |
+| `hands_act` | Clicks, drags, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background |
 | `hands_open_app` | Opens an app without bringing it in front |
 | `hands_draw` | Draws on screen to show you something |
 | `hands_say` | Shows a message in the bubble, optionally spoken |
 
-Claude gets its own orange pointer. `Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
+Every agent gets its own pointer, so you can always tell who is doing what:
+
+- **Badged by agent.** Hands works out the agent from the name its MCP client sends (Claude Code, Codex, Antigravity, Gemini…) or the app it runs inside. The pointer carries that agent's mark, lifted from the agent's own app icon on your Mac (nothing is bundled) or drawn when there's no app, in the agent's colour. Two sessions of the same agent get different shades and a number.
+- **You see each step.** A light sweeps across the window an agent is reading. Clicks leave a ring, drags draw a trail from pick-up to drop, typed text appears in the pointer's card, shortcuts pop up as keycaps, and scrolls show chevrons.
+- **It never takes over your screen.** Your pointer and keyboard focus stay yours, and Hands won't bring a window forward to type into it.
+
+`Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
 
 ## How it works
 
@@ -79,6 +85,8 @@ Claude gets its own orange pointer. `Hands --mcp` is a thin bridge to the runnin
 | Pen-style drawing overlay | `Overlay.swift` |
 | Spoken replies | `Speaker.swift` |
 | MCP server and control socket for Claude Code | `ClaudeTools.swift` |
+| Who an agent is: name, mark, colour | `Identity.swift` |
+| Action visuals: scan, click ring, drag trail, keycap, scroll | `FX.swift` |
 
 ## Known limits
 
@@ -86,7 +94,7 @@ Claude gets its own orange pointer. `Hands --mcp` is a thin bridge to the runnin
 - **Chrome and other Chromium browsers** ignore background typing, and their rich text editors (such as X's compose box) don't show up as text fields. Hands asks them to expose their buttons, but typing into web editors needs the app in front, which isn't supported yet.
 - **Typing and key presses only go to an app's active window.** If the agent's window isn't the active one, Hands refuses rather than risk typing into another window.
 - **Some apps only take keyboard shortcuts while in front.** Hands prefers their menus instead.
-- **Drag and drop and hover** aren't supported yet.
+- **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. **Hover** isn't supported.
 - **Each step takes a few seconds**, because each one is a fresh Claude Code run.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.

@@ -53,7 +53,7 @@ final class Brain {
     - Marks: click (a ring on a spot), box (around an area), circle (loose circle around an area), underline (under text), arrow (from x,y to x2,y2), note (a caption). Use element ids or screenshot pixels.
     - If he asks you to do something, act: return `actions` for this screen (at most 6), then you'll get a fresh screenshot. Set `done` true when the task is finished or you're stuck.
     - You work in the background: the user keeps using their Mac while you act, and their mouse is never moved. So prefer element ids (pressed through accessibility), `menu` with a path like "File > New Document", `set_value` for fields, and `type` into an element. Use x,y clicks only when there's no element.
-    - Actions: click / double_click / right_click, type (text, into element if given, else the focused field), set_value (element + text), key ("cmd+s", "return"), menu (text = "Menu > Item"), scroll (dy lines, positive is down, x,y over the area), open_app (text = app name; it opens behind the user's work and becomes your window), use_window (window id from the list, to work in another window or desktop), wait.
+    - Actions: click / double_click / right_click, drag (from element or x,y to `to` element or x2,y2), type (text, into element if given, else the focused field), set_value (element + text), key ("cmd+s", "return"), menu (text = "Menu > Item"), scroll (dy lines, positive is down, x,y over the area), open_app (text = app name; it opens behind the user's work and becomes your window), use_window (window id from the list, to work in another window or desktop), wait.
     - Use the shared history to understand references like "that", "the same", "send it". Don't redo work another agent is already doing.
     - `say` is spoken aloud: one short plain sentence about what you're doing or found. No markdown, no coordinates.
     - Never click Allow, OK or approve on macOS permission or security prompts, and never type a Mac password: tell the user to answer those themselves.
@@ -76,10 +76,11 @@ final class Brain {
     "done":{"type":"boolean"},\
     "confirm":{"type":"string"},\
     "actions":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"required":["type"],"properties":{\
-    "type":{"type":"string","enum":["click","double_click","right_click","type","set_value","key","menu","scroll","open_app","use_window","wait"]},\
+    "type":{"type":"string","enum":["click","double_click","right_click","drag","type","set_value","key","menu","scroll","open_app","use_window","wait"]},\
     "element":{"type":"integer"},\
     "x":{"type":"number"},"y":{"type":"number"},\
-    "text":{"type":"string"},"keys":{"type":"string"},"dy":{"type":"number"},"window":{"type":"integer"}}}}}}
+    "text":{"type":"string"},"keys":{"type":"string"},"dy":{"type":"number"},"window":{"type":"integer"},\
+    "to":{"type":"integer"},"x2":{"type":"number"},"y2":{"type":"number"}}}}}}
     """
 
     @MainActor static func buildPrompt(question: String, shot: Shot?, elements: [AXItem], situation: Situation, firstStep: Bool) -> String {
