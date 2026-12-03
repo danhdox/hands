@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 enum HandsError: LocalizedError {
     case message(String)
@@ -66,9 +67,17 @@ enum Config {
         set { d.set(newValue, forKey: "customModel") }
     }
 
+    /// Kept in the login Keychain, never in preferences. A key saved by an older build is moved over on first read.
     static var customAPIKey: String {
-        get { d.string(forKey: "customAPIKey") ?? "" }
-        set { d.set(newValue, forKey: "customAPIKey") }
+        get {
+            if let legacy = d.string(forKey: "customAPIKey") {
+                d.removeObject(forKey: "customAPIKey")
+                if !legacy.isEmpty { Keychain.set(legacy, account: "customAPIKey") }
+                return legacy
+            }
+            return Keychain.get(account: "customAPIKey") ?? ""
+        }
+        set { Keychain.set(newValue, account: "customAPIKey") }
     }
 
     static var speakReplies: Bool {
@@ -142,5 +151,30 @@ enum Config {
         let u = supportDir.appendingPathComponent("shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
+    }
+}
+
+/// Generic-password items for Hands in the login Keychain.
+enum Keychain {
+    private static let service = "Hands"
+
+    static func get(account: String) -> String? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account, kSecReturnData as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func set(_ value: String, account: String) {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                   kSecAttrAccount as String: account]
+        SecItemDelete(base as CFDictionary)
+        guard !value.isEmpty else { return }
+        var add = base
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        SecItemAdd(add as CFDictionary, nil)
     }
 }

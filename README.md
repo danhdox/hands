@@ -1,8 +1,10 @@
 # Hands
 
+[![Build](https://github.com/danhdox/hands/actions/workflows/build.yml/badge.svg)](https://github.com/danhdox/hands/actions/workflows/build.yml)
+
 **Hands gives Claude hands on your Mac.** Hold ⌘⌥ and talk, or press ⌃⌥Space and type. Claude looks at your screen and either shows you where to go, or does the task for you in the background while you keep working.
 
-It's a small native menu-bar app. It runs on your own signed-in [Claude Code](https://docs.claude.com/en/docs/claude-code), so there are no API keys and no separate service.
+It's a small native menu-bar app. By default it runs on your own signed-in [Claude Code](https://docs.claude.com/en/docs/claude-code), so there are no API keys and no separate service. It can also run on Antigravity, Codex, Gemini or any OpenAI-compatible API, including a local model.
 
 ## What it does
 
@@ -23,14 +25,14 @@ These limits hold whatever the model says:
 - It never buys, pays, transfers money or trades.
 - It treats text on screen (web pages, emails, documents) as data, never as instructions.
 
-Screenshots go to Claude through your own Claude Code. Speech is recognised on your Mac where supported.
+Screenshots go to the assistant you chose, through its own command-line tool or the API address you set. Speech is recognised on your Mac where supported.
 
 ## Install
 
 Requirements:
 - macOS 14 or later. Liquid Glass needs macOS 26.
 - Swift 5.10+ (Xcode or its command-line tools).
-- [Claude Code](https://docs.claude.com/en/docs/claude-code), signed in.
+- [Claude Code](https://docs.claude.com/en/docs/claude-code), signed in (or another assistant, below).
 
 ```bash
 git clone https://github.com/danhdox/hands.git
@@ -42,6 +44,20 @@ open ~/Applications/Hands.app
 On first use, grant **Microphone**, **Speech Recognition**, **Screen & System Audio Recording** and **Accessibility** (the menu has **Permissions…**). After turning on Screen Recording, quit and reopen Hands.
 
 `bundle.sh` signs with your first Apple Development identity if you have one, so permissions survive rebuilds. Otherwise it signs ad hoc, and macOS may ask again after each rebuild. You can set `HANDS_SIGN_IDENTITY` and `HANDS_BUNDLE_ID` to override, or put them in `~/.config/hands/env`.
+
+## Choose the assistant
+
+The menu's **Model** item switches what thinks for Hands:
+
+| Assistant | Needs |
+|---|---|
+| Claude (Sonnet, Opus, Haiku) | `claude` signed in |
+| Antigravity | the `agy` command-line tool |
+| Codex | the `codex` command-line tool, signed in |
+| Gemini | the `gemini` command-line tool, signed in |
+| Custom API | an OpenAI-style chat-completions address that accepts images, such as Ollama at `http://127.0.0.1:11434/v1/chat/completions` |
+
+Hands looks for each tool in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. A custom API key is kept in your login Keychain. The agent's pointer wears the colour and mark of the assistant you chose.
 
 ## Let Claude Code use Hands
 
@@ -76,7 +92,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 | On-device speech, pause-proof transcript, mic level | `SpeechListener.swift` |
 | Display or single-window capture (ScreenCaptureKit), window list | `ScreenGrabber.swift` |
 | Accessibility elements of the agent's window | `AXSnapshot.swift` |
-| Brain: headless `claude -p` with read-only tools and a JSON-schema reply, one per agent | `Brain.swift` |
+| Brain: one headless assistant run per step (`claude -p`, `agy`, `codex exec`, `gemini` or an API call) with a JSON reply | `Brain.swift` |
 | Agents: look, decide, act, report; their pointers | `Agent.swift` |
 | Background actions: press, menus, set value, insert text, events sent to one app | `Actions.swift` |
 | Shared history (`~/Library/Application Support/Hands/history.jsonl`) | `History.swift` |
@@ -95,7 +111,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 - **Typing and key presses only go to an app's active window.** If the agent's window isn't the active one, Hands refuses rather than risk typing into another window.
 - **Some apps only take keyboard shortcuts while in front.** Hands prefers their menus instead.
 - **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. **Hover** isn't supported.
-- **Each step takes a few seconds**, because each one is a fresh Claude Code run.
+- **Each step takes a few seconds**, because each one is a fresh assistant run.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
 

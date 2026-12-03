@@ -5,7 +5,7 @@ Thanks for helping. Hands is a small, native macOS app, and it should stay that 
 ## Getting set up
 
 1. macOS 14 or later (Liquid Glass needs macOS 26), Xcode command-line tools with Swift 5.10+.
-2. Install [Claude Code](https://docs.claude.com/en/docs/claude-code) and sign in (`claude`, then `/login`).
+2. Install [Claude Code](https://docs.claude.com/en/docs/claude-code) and sign in (`claude`, then `/login`), or one of the other assistants listed in the README.
 3. `./scripts/bundle.sh` builds and installs `~/Applications/Hands.app`. Grant Microphone, Speech Recognition, Screen Recording and Accessibility when asked.
 
 Useful developer modes:
@@ -36,4 +36,4 @@ Agent logs go to the system log (`log stream --predicate 'process == "Hands"'`) 
 
 ## Pull requests
 
-Keep them focused, describe what you tested, and run `./scripts/bundle.sh` before opening one. By contributing you agree your work is licensed under the MIT License.
+Keep them focused, describe what you tested, and run `./scripts/bundle.sh` before opening one. CI builds every pull request with `swift build`. By contributing you agree your work is licensed under the MIT License.
