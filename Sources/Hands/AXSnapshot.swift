@@ -65,11 +65,12 @@ enum AXSnapshot {
 
     /// Reads controls of one app window. `window` picks the AX window whose frame matches
     /// (so background agents read their own window); otherwise the app's focused window.
-    static func collect(pid: pid_t, within bounds: CGRect, window: CGRect? = nil, windowID: CGWindowID? = nil, limit: Int = 160) -> [AXItem] {
+    static func collect(pid: pid_t, within bounds: CGRect, window: CGRect? = nil, windowID: CGWindowID? = nil, limit: Int = 160, waitForWeb: Int = 3) -> [AXItem] {
         guard trusted else { return [] }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
-        exposeWebContent(app)
+        let firstLook = exposeWebContent(app) || waitForWeb < 3
+        var sawWeb = false
 
         var queue: [(AXUIElement, Int)] = []
         let windows: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
@@ -92,6 +93,7 @@ enum AXSnapshot {
             let (el, depth) = queue.removeFirst()
             visited += 1
             var role: String = attribute(el, kAXRoleAttribute) ?? ""
+            if role == "AXWebArea" { sawWeb = true }
             // Web text editors (contenteditable) often show up as plain groups; an editable one is a text area.
             if role == "AXGroup", let ancestor: AXUIElement = attribute(el, "AXEditableAncestor"), CFEqual(ancestor, el) {
                 role = "AXTextArea"
@@ -108,20 +110,42 @@ enum AXSnapshot {
                 queue.append(contentsOf: kids.map { ($0, depth + 1) })
             }
         }
+        lastSawWebPage = sawWeb
+        // A browser that was just asked for its page takes a moment more to build it
+        // (Chrome takes about two seconds), so look again for a few seconds.
+        if waitForWeb > 0, firstLook, !sawWeb, isChromium(pid) {
+            usleep(1_000_000)
+            return collect(pid: pid, within: bounds, window: window, windowID: windowID, limit: limit, waitForWeb: waitForWeb - 1)
+        }
         return items
     }
 
     /// Chrome and Electron apps only build their page's accessibility tree when asked;
     /// this asks, once per app, so web buttons and text boxes can be pressed and typed into.
     private static var exposed = Set<pid_t>()
-    static func exposeWebContent(_ app: AXUIElement) {
+    /// Whether the last `collect` found a web page in the window.
+    static var lastSawWebPage = false
+    @discardableResult
+    static func exposeWebContent(_ app: AXUIElement) -> Bool {
         var pid: pid_t = 0
         AXUIElementGetPid(app, &pid)
-        guard !exposed.contains(pid) else { return }
+        guard !exposed.contains(pid) else { return false }
         exposed.insert(pid)
-        if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
-            usleep(400_000)   // give the app a moment to build the tree
-        }
+        let manual = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+        // Current Chrome builds (and browsers built on it: Edge, Brave, Arc, Vivaldi, Opera) only build
+        // the page's tree once an assistive app asks for the enhanced interface. Only ask Chromium
+        // apps: in other apps that setting can make window moves stutter.
+        let chromium = isChromium(pid)
+        if chromium { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
+        if manual || chromium { usleep(600_000) }   // give the app a moment to build the tree
+        return true
+    }
+
+    /// Chromium-based apps ship a "<Name> Framework.framework" (Chrome, Edge, Brave, Arc, Electron apps).
+    static func isChromium(_ pid: pid_t) -> Bool {
+        guard let url = NSRunningApplication(processIdentifier: pid)?.bundleURL?.appendingPathComponent("Contents/Frameworks"),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return false }
+        return names.contains { $0.hasSuffix(" Framework.framework") }
     }
 
     private static func close(_ a: CGRect, _ b: CGRect) -> Bool {

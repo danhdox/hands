@@ -298,8 +298,8 @@ final class Agent: ObservableObject, Identifiable {
 
 // MARK: - Agent pointer
 
-/// An agent's own pointer on screen, in its colour. It glides like a real pointer, turning to
-/// face where it's heading, and shows what the agent is doing and its reply in a glass card
+/// An agent's own pointer on screen, in its colour. It glides like a hand on a mouse, on a slight
+/// arc with natural timing, and shows what the agent is doing and its reply in a glass card
 /// beside it, long enough to read. Drawn on top of everything; never moves the real mouse.
 @MainActor
 final class AgentCursor {
@@ -320,7 +320,13 @@ final class AgentCursor {
     private var timer: Timer?
     private var position: CGPoint?          // tip, Cocoa global (bottom-left origin)
     private var goal: CGPoint = .zero
-    private var angle: CGFloat = 0          // current turn of the pointer, radians
+    private var angle: CGFloat = 0          // current lean of the pointer, radians
+    // The current glide: a gently curved path from `from` to `goal`, timed like a hand on a mouse.
+    private var from: CGPoint = .zero
+    private var bend: CGPoint = .zero       // the curve's control point
+    private var glideStart: CFTimeInterval = 0
+    private var glideTime: CFTimeInterval = 0
+    private var velocity: CGPoint = .zero   // points per second, for the lean
     private var hideWork: DispatchWorkItem?
     private let size = CGSize(width: 680, height: 300)
     private let tip = CGPoint(x: 340, y: 230)   // where the tip sits inside the panel
@@ -388,7 +394,7 @@ final class AgentCursor {
         root.addSubview(card)
 
         // The agent's badge: its mark alone, in its colour, riding just behind the pointer.
-        let disc = NSImageView(frame: NSRect(x: tip.x + 14, y: tip.y - 44, width: 20, height: 20))
+        let disc = NSImageView(frame: NSRect(x: tip.x + 12, y: tip.y - 37, width: 18, height: 18))
         disc.image = identity?.mark
         disc.imageScaling = .scaleProportionallyUpOrDown
         disc.wantsLayer = true
@@ -479,7 +485,7 @@ final class AgentCursor {
         bodyLabel.frame = NSRect(x: pad, y: pad - 3, width: bodyW, height: bodyH)
         dot.frame = NSRect(x: pad, y: h - pad - 9, width: 7, height: 7)
         titleLabel.frame = NSRect(x: identity == nil ? pad + 12 : pad, y: h - pad - 13, width: titleLabel.frame.width + 4, height: 15)
-        let x = cardOnLeft ? tip.x - 14 - w : tip.x + (identity == nil ? 20 : 44)
+        let x = cardOnLeft ? tip.x - 14 - w : tip.x + (identity == nil ? 18 : 38)
         card.frame = NSRect(x: x, y: tip.y - 22 - h, width: w, height: h)
         cardBlur?.frame = NSRect(x: 0, y: 0, width: w, height: h)
         cardSheen?.frame = NSRect(x: 0, y: 0, width: w, height: h)
@@ -504,7 +510,9 @@ final class AgentCursor {
     /// Glides to a point (global CoreGraphics coordinates, top-left origin).
     func move(to cgPoint: CGPoint) {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        goal = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)
+        let target = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)
+        if position != nil, hypot(target.x - goal.x, target.y - goal.y) < 1 { return }
+        goal = target
         if position == nil {
             let m = NSEvent.mouseLocation
             var start = CGPoint(x: m.x + 40, y: m.y - 40)
@@ -515,13 +523,31 @@ final class AgentCursor {
                 start = CGPoint(x: goal.x + dx * scale, y: goal.y + dy * scale)
             }
             appear(at: start)
+            goal = target
         }
+        beginGlide()
         startTimer()
+    }
+
+    /// Plans the glide to `goal` the way people move a mouse: a slight arc rather than a ruler line,
+    /// a duration that grows with distance but less than in proportion (Fitts's law), and
+    /// minimum-jerk timing, so it eases out of rest, travels, and settles without a bump.
+    private func beginGlide() {
+        guard let p = position else { return }
+        let dx = goal.x - p.x, dy = goal.y - p.y
+        let dist = hypot(dx, dy)
+        from = p
+        glideStart = CACurrentMediaTime()
+        glideTime = dist < 2 ? 0 : min(0.85, max(0.24, 0.16 + 0.1 * log2(1 + dist / 18)))
+        // Bow the path a little to one side, as a wrist pivoting would; more on longer moves, capped.
+        let bow = min(dist * 0.12, 48) * (dx >= 0 ? 1 : -1)
+        let nx = -dy / max(dist, 1), ny = dx / max(dist, 1)
+        bend = CGPoint(x: p.x + dx / 2 + nx * bow, y: p.y + dy / 2 + ny * bow)
     }
 
     private func startTimer() {
         guard timer == nil else { return }
-        let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
+        let t = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
@@ -529,7 +555,7 @@ final class AgentCursor {
     /// Waits until the pointer has glided to where it was sent (at most `limit` seconds).
     func arrive(limit: TimeInterval = 1.2) async {
         let end = Date().addingTimeInterval(limit)
-        while Date() < end, let p = position, hypot(goal.x - p.x, goal.y - p.y) > 2.5 {
+        while Date() < end, let p = position, hypot(goal.x - p.x, goal.y - p.y) > 0.5 {
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
     }
@@ -561,24 +587,27 @@ final class AgentCursor {
 
     private func step() {
         guard var p = position else { return }
-        let dx = goal.x - p.x, dy = goal.y - p.y
-        let moving = abs(dx) > 0.5 || abs(dy) > 0.5
-        // Face the direction of travel; settle back to upright when still.
-        var target: CGFloat = 0
-        if moving, hypot(dx, dy) > 6 { target = atan2(dy, dx) - .pi * 3 / 4 }
-        var delta = target - angle
-        while delta > .pi { delta -= 2 * .pi }
-        while delta < -.pi { delta += 2 * .pi }
-        let turning = abs(delta) > 0.002
-        guard moving || turning || needsTransform else { return }
-        needsTransform = false
-        angle += delta * (moving ? 0.2 : 0.12)
+        let now = CACurrentMediaTime()
+        let moving = p != goal
         if moving {
-            p.x += dx * 0.16
-            p.y += dy * 0.16
+            let u = glideTime <= 0 ? 1 : min(1, (now - glideStart) / glideTime)
+            let e = u * u * u * (10 - 15 * u + 6 * u * u)         // minimum-jerk easing
+            let k = 1 - e
+            let next = u >= 1 ? goal : CGPoint(x: k * k * from.x + 2 * k * e * bend.x + e * e * goal.x,
+                                                y: k * k * from.y + 2 * k * e * bend.y + e * e * goal.y)
+            velocity = CGPoint(x: (next.x - p.x) * 120, y: (next.y - p.y) * 120)
+            p = next
             position = p
             place()
+        } else {
+            velocity = .zero
         }
+        // A slight lean into horizontal travel, settling upright at rest. Never a spin.
+        let target = max(-0.2, min(0.2, -velocity.x / 4000))
+        let delta = target - angle
+        guard moving || abs(delta) > 0.002 || needsTransform else { return }
+        needsTransform = false
+        angle += delta * 0.18
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         arrow.setAffineTransform(CGAffineTransform(rotationAngle: angle).scaledBy(x: grabbing ? 0.86 : 1, y: grabbing ? 0.86 : 1))
@@ -592,7 +621,7 @@ final class AgentCursor {
         let left = (screen?.visibleFrame.maxX ?? .greatestFiniteMagnitude) - p.x < 300
         if left != cardOnLeft {
             cardOnLeft = left
-            if !card.isHidden { card.frame.origin.x = left ? tip.x - 14 - card.frame.width : tip.x + (identity == nil ? 20 : 44) }
+            if !card.isHidden { card.frame.origin.x = left ? tip.x - 14 - card.frame.width : tip.x + (identity == nil ? 18 : 38) }
         }
         panel.setFrameOrigin(CGPoint(x: p.x - tip.x, y: p.y - tip.y))
     }
@@ -600,16 +629,16 @@ final class AgentCursor {
 
 /// The pointer arrow used by Hands and its agents.
 enum PointerShape {
-    /// The Hands pointer: a geometric arrow with a straight left edge and a notched tail,
-    /// drawn with softly rounded corners. Points are in a top-left-origin 26x32 box.
-    static let scale: CGFloat = 0.8
-    static let outline: [CGPoint] = [(2, 2), (24.7, 21.3), (17.1, 25.2), (10.3, 19.6), (10.3, 28.4), (2, 32)]
-        .map { CGPoint(x: 2 + ($0.0 - 2) * scale, y: 2 + ($0.1 - 2) * scale) }
+    /// The Hands pointer: a compact, softly rounded arrowhead (tip, two wings and a shallow notch),
+    /// smaller than the system pointer so it never hides what it points at. Top-left-origin points.
+    static let outline: [CGPoint] = [(2, 2), (19.5, 8.2), (11.4, 11.4), (8.2, 19.5)].map { CGPoint(x: $0.0, y: $0.1) }
+    /// Corner rounding per point: a fine tip, round wings, a soft notch.
+    static let radii: [CGFloat] = [1.5, 2.4, 2.5, 2.4]
     /// The pointer's box; the tip is at (2, 2) from its top-left.
-    static var size: CGSize { CGSize(width: 2 + 22.7 * scale + 3, height: 2 + 30 * scale + 3) }
+    static let size = CGSize(width: 22, height: 22)
 
     /// The outline as a path with rounded corners. `flipped` false gives bottom-left-origin layer coordinates.
-    static func path(flipped: Bool, height: CGFloat? = nil, radius: CGFloat = 1.4) -> CGPath {
+    static func path(flipped: Bool, height: CGFloat? = nil) -> CGPath {
         let height = height ?? size.height
         let pts = outline.map { flipped ? $0 : CGPoint(x: $0.x, y: height - $0.y) }
         let path = CGMutablePath()
@@ -617,7 +646,7 @@ enum PointerShape {
         let mid = { (a: CGPoint, b: CGPoint) in CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
         path.move(to: mid(pts[n - 1], pts[0]))
         for i in 0..<n {
-            path.addArc(tangent1End: pts[i], tangent2End: pts[(i + 1) % n], radius: i == 0 ? radius * 0.6 : radius)
+            path.addArc(tangent1End: pts[i], tangent2End: pts[(i + 1) % n], radius: radii[i])
         }
         path.closeSubpath()
         return path
@@ -627,10 +656,10 @@ enum PointerShape {
     static func style(_ shape: CAShapeLayer, color: NSColor, shadowDown: CGFloat) {
         shape.fillColor = color.cgColor
         shape.strokeColor = NSColor.white.cgColor
-        shape.lineWidth = 1.6
+        shape.lineWidth = 1.5
         shape.lineJoin = .round
         shape.shadowColor = NSColor.black.cgColor
-        shape.shadowOpacity = 0.35
+        shape.shadowOpacity = 0.3
         shape.shadowRadius = 2.5
         shape.shadowOffset = CGSize(width: 0, height: shadowDown)
     }
@@ -639,7 +668,7 @@ enum PointerShape {
         let shape = CAShapeLayer()
         shape.path = path(flipped: false)
         style(shape, color: color, shadowDown: -1.2)
-        // Turn and press around the tip.
+        // Lean and press around the tip.
         shape.anchorPoint = CGPoint(x: 2 / size.width, y: (size.height - 2) / size.height)
         return shape
     }

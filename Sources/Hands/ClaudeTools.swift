@@ -226,6 +226,10 @@ final class ToolHost {
             AXUIElementIsAttributeSettable(f, kAXSelectedTextAttribute as CFString, &settable)
             t += "Keyboard focus in this app: \(role) \"\(name)\" in window \"\(win)\"\(settable.boolValue ? ", accepts text" : "") (type with no element goes here).\n"
         }
+        if let w, !w.onScreen, !AXSnapshot.lastSawWebPage,
+           NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier?.hasPrefix("com.apple.Safari") == true {
+            t += "Safari doesn't share a web page's contents while its window is on another desktop, so the page can't be clicked, typed into or scrolled from here. Ask the user to move this window to their current desktop (it can stay behind their other windows), or use a Chrome-based browser window.\n"
+        }
         let image = (try? Data(contentsOf: look.shot.url))?.base64EncodedString() ?? ""
         return ["text": t, "image": image]
     }

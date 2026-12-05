@@ -107,7 +107,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 ## Known limits
 
 - **Apps that draw their own interface** (some pro video and 3D apps, games) expose few buttons, and may ignore background clicks.
-- **Chrome and other Chromium browsers** ignore background typing, and their rich text editors (such as X's compose box) don't show up as text fields. Hands asks them to expose their buttons, but typing into web editors needs the app in front, which isn't supported yet.
+- **Browsers.** In Safari and Chrome, Hands types into fields and web editors, clicks, and scrolls pages and boxes inside them, all in the background. Other Chrome-based browsers (Edge, Brave, Arc) and Electron apps use the same route. Safari doesn't share a page's contents while its window is on another desktop, so Hands asks for the window on the current desktop (it can stay behind other windows). Firefox hasn't been tested.
 - **Typing and key presses only go to an app's active window.** If the agent's window isn't the active one, Hands refuses rather than risk typing into another window.
 - **Some menu commands only work with the app in front.** Hands turns shortcuts into their menu items, and does close, minimise, zoom and full screen with the window's own controls. A command the app greys out in the background (Save, for example) is reported as not done, never claimed.
 - **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. Sliders are set through accessibility instead. **Hover** isn't supported.

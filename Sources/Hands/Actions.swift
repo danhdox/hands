@@ -653,6 +653,8 @@ enum ActionRunner {
         if !forward { targets.reverse() }                      // nearest first
         // Measure on everything in view: fixed headers don't move, the scrolled content does.
         let refs = leaves.filter { !thin($0.1) && win.contains($0.1) }.prefix(40).map { ($0.0, $0.1) }
+        // Safari lists content clipped by a scrolling box at its full size, so nothing looks hidden.
+        if targets.isEmpty { return await revealSiblings(beyond: distance, vertical: vertical, at: p, ctx: ctx) }
         guard !targets.isEmpty, !refs.isEmpty else { return false }
         let pos = { (f: CGRect) -> Double in Double(vertical ? f.minY : f.minX) }
         func movedSoFar() -> Double {
@@ -671,6 +673,46 @@ enum ActionRunner {
             index += 1
         }
         return movedSoFar() > 0
+    }
+
+    /// For pages (Safari's) that list a scrolling box's content at full size without saying what's
+    /// clipped: take the item under the spot and its neighbours in the same list, and bring into view
+    /// the first neighbour at least `distance` beyond the spot, then the next, until the item under
+    /// the spot has moved about that far. A neighbour already in view moves nothing, so the
+    /// movement check decides; a box that can't scroll further simply doesn't move.
+    static func revealSiblings(beyond distance: Double, vertical: Bool, at p: CGPoint, ctx: ActionContext) async -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(ctx.pid), Float(p.x), Float(p.y), &hit) == .success,
+              var el = hit, ctx.windowID == nil || AXSnapshot.windowIDOf(element: el) == ctx.windowID else { return false }
+        let forward = distance > 0
+        let pos = { (f: CGRect) -> Double in Double(vertical ? f.minY : f.minX) }
+        let at = Double(vertical ? p.y : p.x)
+        func inLine(_ f: CGRect) -> Bool { vertical ? (f.minX <= p.x && f.maxX >= p.x) : (f.minY <= p.y && f.maxY >= p.y) }
+        for _ in 0..<8 {
+            guard let parent = AXSnapshot.element(el, kAXParentAttribute as String) else { return false }
+            let kids = AXSnapshot.elements(parent, kAXChildrenAttribute as String)
+                .compactMap { k in AXSnapshot.windowFrameOf(k).map { (k, $0) } }
+                .filter { inLine($0.1) }
+            // Chrome lists clipped items squashed flat against the box's edge; any flat one ahead is hidden.
+            func thin(_ f: CGRect) -> Bool { (vertical ? f.height : f.width) <= 1.5 }
+            var beyond = kids.enumerated().filter { _, k in
+                thin(k.1) ? (forward ? pos(k.1) > at : pos(k.1) < at) : (forward ? pos(k.1) >= at + distance : pos(k.1) <= at + distance)
+            }
+            .sorted { a, b in pos(a.1.1) != pos(b.1.1) ? (forward ? pos(a.1.1) < pos(b.1.1) : pos(a.1.1) > pos(b.1.1))
+                                                     : (forward ? a.0 < b.0 : a.0 > b.0) }
+            .map(\.1)
+            if beyond.isEmpty, kids.count < 3 { el = parent; continue }
+            if thin(AXSnapshot.windowFrameOf(el) ?? .zero) { return false }
+            guard let start = AXSnapshot.windowFrameOf(el), !beyond.isEmpty else { return false }
+            let moved = { abs(pos(AXSnapshot.windowFrameOf(el) ?? start) - pos(start)) }
+            for _ in 0..<12 where !beyond.isEmpty {
+                AXUIElementPerformAction(beyond.removeFirst().0, "AXScrollToVisible" as CFString)
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if moved() >= abs(distance) * 0.6 { break }
+            }
+            return moved() > 0
+        }
+        return false
     }
 
     /// How far a scroll area's content can move, in points (content length minus what's visible), or 0 if unknown.
