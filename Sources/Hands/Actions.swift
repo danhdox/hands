@@ -99,12 +99,24 @@ enum ActionRunner {
             try replaceText(action.text ?? "", in: item.element, ctx: ctx)
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
+            let combo = action.keys ?? ""
+            // A shortcut that belongs to a menu command (cmd+w, cmd+s…) is that command: run it the way
+            // menu commands are run, since the key alone does nothing while the app is in the background.
+            if item == nil, let hit = menuItem(forKeys: combo, pid: ctx.pid) {
+                return try runMenuItem(hit, ctx: ctx) + " (\(combo))"
+            }
             // With an element, the key goes to that field; otherwise to whatever has focus in the agent's window.
-            try withKeyboard(ctx, focusing: item?.element) { try pressKeys(action.keys ?? "", pid: ctx.pid) }
-            return "pressed \(action.keys ?? "")"
+            try withKeyboard(ctx, focusing: item?.element) { try pressKeys(combo, pid: ctx.pid) }
+            return "pressed \(combo)"
         case "menu":
-            try chooseMenu(action.text ?? "", pid: ctx.pid)
-            return "chose \(action.text ?? "") from the menu"
+            let path = action.text ?? ""
+            do { return try runMenuItem(try menuItem(path: path, pid: ctx.pid), ctx: ctx) }
+            catch {
+                // Window commands work even when an app names or places them differently.
+                let last = path.split(separator: ">").last.map(String.init) ?? path
+                if let done = windowCommand(last.trimmingCharacters(in: .whitespaces), ctx: ctx) { return done }
+                throw error
+            }
         case "scroll":
             let dx = action.dx ?? 0
             let dy = action.dy ?? (dx == 0 ? 3 : 0)
@@ -130,8 +142,14 @@ enum ActionRunner {
         return AXUIElementPerformAction(el, kAXConfirmAction as CFString) == .success
     }
 
-    /// Chooses a menu command by path, e.g. "File > New Document", through accessibility.
-    static func chooseMenu(_ path: String, pid: pid_t) throws {
+    struct MenuHit {
+        let element: AXUIElement
+        let title: String
+        var enabled: Bool { (AXSnapshot.attributeBool(element, kAXEnabledAttribute as String)) ?? true }
+    }
+
+    /// Finds a menu command by path, e.g. "File > New Document", through accessibility.
+    static func menuItem(path: String, pid: pid_t) throws -> MenuHit {
         let parts = path.split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         let app = AXUIElementCreateApplication(pid)
         guard var current = AXSnapshot.element(app, kAXMenuBarAttribute as String), !parts.isEmpty else {
@@ -143,17 +161,89 @@ enum ActionRunner {
             if kids.count == 1, AXSnapshot.string(kids[0], kAXRoleAttribute as String) == "AXMenu" {
                 kids = AXSnapshot.elements(kids[0], kAXChildrenAttribute as String)
             }
-            let titles = kids.map { (AXSnapshot.string($0, kAXTitleAttribute as String) ?? "").lowercased().replacingOccurrences(of: "…", with: "...") }
-            let want = part.replacingOccurrences(of: "…", with: "...")
+            let titles = kids.map { menuKey(AXSnapshot.string($0, kAXTitleAttribute as String) ?? "") }
+            let want = menuKey(part)
             guard let idx = titles.firstIndex(of: want) ?? titles.firstIndex(where: { $0.hasPrefix(want) }) else {
                 throw HandsError.message("I couldn't find \(parts[i]) in the menu.")
             }
             current = kids[idx]
-            if i == parts.count - 1 {
-                guard AXUIElementPerformAction(current, kAXPressAction as CFString) == .success else {
-                    throw HandsError.message("That menu item didn't respond.")
-                }
+        }
+        return MenuHit(element: current, title: AXSnapshot.string(current, kAXTitleAttribute as String) ?? path)
+    }
+
+    /// Menu titles compared loosely: case, "…" and British or American spelling ("Minimise", "Minimize").
+    private static func menuKey(_ s: String) -> String {
+        s.lowercased().replacingOccurrences(of: "…", with: "...").replacingOccurrences(of: "ize", with: "ise")
+    }
+
+    /// The menu command a shortcut like "cmd+shift+s" stands for, if the app has one.
+    static func menuItem(forKeys combo: String, pid: pid_t) -> MenuHit? {
+        let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.contains(where: { $0 == "cmd" || $0 == "command" }),
+              let key = parts.last, key.count == 1 else { return nil }
+        // Accessibility's modifier mask: shift 1, option 2, control 4; command is implied.
+        var mask = 0
+        if parts.contains("shift") { mask |= 1 }
+        if parts.contains(where: { $0 == "opt" || $0 == "option" || $0 == "alt" }) { mask |= 2 }
+        if parts.contains(where: { $0 == "ctrl" || $0 == "control" }) { mask |= 4 }
+        let app = AXUIElementCreateApplication(pid)
+        guard let bar = AXSnapshot.element(app, kAXMenuBarAttribute as String) else { return nil }
+        var queue = AXSnapshot.elements(bar, kAXChildrenAttribute as String).dropFirst().map { $0 }   // skip the Apple menu
+        var seen = 0
+        while !queue.isEmpty, seen < 3000 {
+            let el = queue.removeFirst()
+            seen += 1
+            if let ch = AXSnapshot.string(el, kAXMenuItemCmdCharAttribute as String), ch.lowercased() == key,
+               Int(AXSnapshot.number(el, kAXMenuItemCmdModifiersAttribute as String) ?? 0) == mask {
+                return MenuHit(element: el, title: AXSnapshot.string(el, kAXTitleAttribute as String) ?? combo)
             }
+            queue += AXSnapshot.elements(el, kAXChildrenAttribute as String)
+        }
+        return nil
+    }
+
+    /// Runs a menu command. Commands for a window (Close, Save, Copy…) are greyed out while the app is
+    /// in the background, because nothing in it is active. Window commands are done with the window's
+    /// own buttons instead; anything else is reported rather than pretended.
+    static func runMenuItem(_ hit: MenuHit, ctx: ActionContext) throws -> String {
+        // If the user is in that app in another window, its menus act on their window, not ours.
+        if NSRunningApplication(processIdentifier: ctx.pid)?.isActive == true,
+           !inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) {
+            if let done = windowCommand(hit.title, ctx: ctx) { return done }
+            throw HandsError.message("You're using that app in another window, and \(hit.title) would act on yours, so I'll wait.")
+        }
+        if hit.enabled {
+            guard AXUIElementPerformAction(hit.element, kAXPressAction as CFString) == .success else {
+                throw HandsError.message("\(hit.title) didn't respond.")
+            }
+            return "chose \(hit.title) from the menu"
+        }
+        if let done = windowCommand(hit.title, ctx: ctx) { return done }
+        let app = NSRunningApplication(processIdentifier: ctx.pid)?.localizedName ?? "the app"
+        throw HandsError.message("\(hit.title) is greyed out while \(app) is in the background (it needs the app in front), so I didn't do it. Use a button in the window, or ask the user to bring \(app) forward.")
+    }
+
+    /// Close, minimise, zoom and full screen, done with the window's own controls, which work in the background.
+    static func windowCommand(_ title: String, ctx: ActionContext) -> String? {
+        let t = title.lowercased().replacingOccurrences(of: "…", with: "").trimmingCharacters(in: .whitespaces)
+        guard let id = ctx.windowID, let window = AXSnapshot.axWindow(pid: ctx.pid, windowID: id) else { return nil }
+        func pressButton(_ attr: String) -> Bool {
+            guard let b = AXSnapshot.element(window, attr) else { return false }
+            return AXUIElementPerformAction(b, kAXPressAction as CFString) == .success
+        }
+        switch t {
+        case "close", "close window":
+            return pressButton(kAXCloseButtonAttribute as String) ? "closed the window" : nil
+        case "minimize", "minimise":
+            return pressButton(kAXMinimizeButtonAttribute as String) ? "minimised the window" : nil
+        case "zoom":
+            return pressButton(kAXZoomButtonAttribute as String) ? "zoomed the window" : nil
+        case "enter full screen", "exit full screen", "toggle full screen":
+            let on = AXSnapshot.attributeBool(window, "AXFullScreen") ?? false
+            return AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, (!on) as CFBoolean) == .success
+                ? (on ? "left full screen" : "went full screen") : nil
+        default:
+            return nil
         }
     }
 

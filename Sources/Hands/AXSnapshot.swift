@@ -169,6 +169,7 @@ enum AXSnapshot {
     static func number(_ el: AXUIElement, _ name: String) -> Double? { (attribute(el, name) as NSNumber?)?.doubleValue }
 
     static func string(_ el: AXUIElement, _ name: String) -> String? { attribute(el, name) }
+    static func attributeBool(_ el: AXUIElement, _ name: String) -> Bool? { (attribute(el, name) as NSNumber?)?.boolValue }
     static func elements(_ el: AXUIElement, _ name: String) -> [AXUIElement] { attribute(el, name) ?? [] }
     static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? { attribute(el, name) }
 
