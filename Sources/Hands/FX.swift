@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 /// Short, click-through visuals that confirm what an agent just did: a scan across the window it
-/// looked at, a ring where it clicked, a trail where it dragged, a keycap for a shortcut,
+/// looked at, a ring where it clicked, a trail where it dragged,
 /// chevrons for a scroll. They sit just under the agent pointers and never take input.
 @MainActor
 final class ActionFX {
@@ -97,35 +97,6 @@ final class ActionFX {
         add(group, to: layer, life: 1.45)
     }
 
-    /// A keycap chip for a keyboard shortcut, just below-right of the pointer.
-    func keycap(_ text: String, at p: CGPoint, color: NSColor) {
-        guard let (layer, b) = host(for: p) else { return }
-        let font = NSFont.systemFont(ofSize: 14, weight: .semibold)
-        let size = (text as NSString).size(withAttributes: [.font: font])
-        let w = size.width + 20, h: CGFloat = 28
-        let chip = CALayer()
-        let o = local(p, b)
-        chip.frame = CGRect(x: o.x + 22, y: o.y + 30, width: w, height: h)
-        chip.cornerRadius = 8
-        chip.cornerCurve = .continuous
-        chip.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
-        chip.borderColor = color.withAlphaComponent(0.55).cgColor
-        chip.borderWidth = 1
-        chip.shadowColor = NSColor.black.cgColor
-        chip.shadowOpacity = 0.18
-        chip.shadowRadius = 6
-        chip.shadowOffset = CGSize(width: 0, height: 2)
-        let t = CATextLayer()
-        t.string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.black.withAlphaComponent(0.85)])
-        t.frame = CGRect(x: 10, y: (h - size.height) / 2 - 1, width: size.width + 2, height: size.height + 2)
-        t.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-        chip.addSublayer(t)
-        chip.add(anim("transform.scale", from: 0.85, to: 1, dur: 0.18), forKey: "pop")
-        chip.add(anim("opacity", from: 0, to: 1, dur: 0.15), forKey: "in")
-        chip.add(anim("opacity", from: 1, to: 0, dur: 0.25, delay: 0.95, ease: .easeIn), forKey: "out")
-        add(chip, to: layer, life: 1.3)
-    }
-
     /// Chevrons drifting in the scroll direction.
     func scroll(at p: CGPoint, down: Bool, color: NSColor) {
         guard let (layer, b) = host(for: p) else { return }
@@ -211,7 +182,7 @@ enum ActionFeedback {
         }
         cursor.move(to: t)
         cursor.say(label)
-        await cursor.arrive()                      // the ring, keycap or trail lands where the pointer is
+        await cursor.arrive()                      // the ring or trail lands where the pointer is
         try await Task.sleep(nanoseconds: 120_000_000)
         switch a.type {
         case "click", "right_click":
@@ -227,13 +198,9 @@ enum ActionFeedback {
             }
         case "type", "set_value":
             cursor.typeOut(a.text ?? "")
-        case "key":
-            ActionFX.shared.keycap(ActionFX.keycapText(a.keys ?? ""), at: t, color: color)
         case "scroll":
             ActionFX.shared.scroll(at: t, down: (a.dy ?? 3) >= 0, color: color)
-        case "menu":
-            ActionFX.shared.keycap((a.text ?? "").replacingOccurrences(of: ">", with: "›"), at: t, color: color)
-        default: break
+        default: break   // keys and menus are named in the card; no extra chip by the badge
         }
         return t
     }

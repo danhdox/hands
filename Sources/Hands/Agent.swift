@@ -434,7 +434,8 @@ final class AgentCursor {
     var isVisible: Bool { position != nil }
 
     /// A one-line status while working.
-    func say(_ text: String) { layoutCard(title: identity?.name, body: text, maxLines: 2) }
+    /// The badge already says who this is, so the card shows only what it's doing.
+    func say(_ text: String) { layoutCard(title: nil, body: text, maxLines: 2) }
 
     /// A reply or question, shown beside the pointer and left up long enough to read.
     func present(title: String, _ text: String, at cgPoint: CGPoint?, linger: TimeInterval?) {
@@ -443,7 +444,7 @@ final class AgentCursor {
             let m = NSEvent.mouseLocation
             appear(at: CGPoint(x: m.x + 40, y: m.y - 30))
         }
-        layoutCard(title: title, body: text, maxLines: 8)
+        layoutCard(title: title == identity?.name ? nil : title, body: text, maxLines: 8)
         hideWork?.cancel()
         if let linger {
             let work = DispatchWorkItem { [weak self] in self?.hide() }

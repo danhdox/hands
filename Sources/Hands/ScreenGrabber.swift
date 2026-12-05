@@ -146,25 +146,33 @@ enum ScreenGrabber {
         return (img, w.frame)
     }
 
-    /// How much a region (global points) changed between two captures of the same window, 0...1.
+    /// How much of a region (global points) changed between two captures of the same window, 0...1:
+    /// the share of sample cells that differ. Identical renders give exactly 0, so even a small
+    /// change (a button's label) registers, while it isn't averaged away over a large region.
     static func change(_ a: (CGImage, CGRect), _ b: (CGImage, CGRect), around p: CGPoint, radius: CGFloat = 40) -> Double {
+        let n = 64
         func pixels(_ s: (CGImage, CGRect)) -> [UInt8] {
             let (img, bounds) = s
             let sx = CGFloat(img.width) / bounds.width, sy = CGFloat(img.height) / bounds.height
             let r = CGRect(x: (p.x - radius - bounds.minX) * sx, y: (p.y - radius - bounds.minY) * sy, width: 2 * radius * sx, height: 2 * radius * sy)
                 .intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height))
-            var buf = [UInt8](repeating: 0, count: 24 * 24 * 4)
+            var buf = [UInt8](repeating: 0, count: n * n * 4)
             guard !r.isEmpty, let crop = img.cropping(to: r),
-                  let ctx = CGContext(data: &buf, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
+                  let ctx = CGContext(data: &buf, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return buf }
-            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 24, height: 24))
+            ctx.interpolationQuality = .low
+            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: n, height: n))
             return buf
         }
         let x = pixels(a), y = pixels(b)
-        var sum = 0
-        for i in 0..<x.count { sum += abs(Int(x[i]) - Int(y[i])) }
-        return Double(sum) / Double(x.count * 255)
+        var changed = 0
+        for c in 0..<(n * n) {
+            var d = 0
+            for k in 0..<3 { d += abs(Int(x[c * 4 + k]) - Int(y[c * 4 + k])) }
+            if d > 24 { changed += 1 }
+        }
+        return Double(changed) / Double(n * n)
     }
 
     private static func grab(_ filter: SCContentFilter, size: CGSize, maxLongEdge: CGFloat, cursor: Bool) async throws -> CGImage {

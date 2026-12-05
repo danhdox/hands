@@ -79,7 +79,7 @@ New Claude Code sessions then have these tools:
 Every agent gets its own pointer, so you can always tell who is doing what:
 
 - **Badged by agent.** Hands works out the agent from the name its MCP client sends (Claude Code, Codex, Antigravity, Gemini…) or the app it runs inside. The pointer carries that agent's mark, lifted from the agent's own app icon on your Mac (nothing is bundled) or drawn when there's no app, in the agent's colour. Two sessions of the same agent get different shades and a number.
-- **You see each step.** A light sweeps across the window an agent is reading. Clicks leave a ring, drags draw a trail from pick-up to drop, typed text appears in the pointer's card, shortcuts pop up as keycaps, and scrolls show chevrons.
+- **You see each step.** A light sweeps across the window an agent is reading. Clicks leave a ring, drags draw a trail from pick-up to drop, typed text and shortcuts appear in the pointer's card, and scrolls show chevrons.
 - **It never takes over your screen.** Your pointer and keyboard focus stay yours, and Hands won't bring a window forward to type into it.
 
 `Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
@@ -102,7 +102,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 | Spoken replies | `Speaker.swift` |
 | MCP server and control socket for Claude Code | `ClaudeTools.swift` |
 | Who an agent is: name, mark, colour | `Identity.swift` |
-| Action visuals: scan, click ring, drag trail, keycap, scroll | `FX.swift` |
+| Action visuals: scan, click ring, drag trail, scroll | `FX.swift` |
 
 ## Known limits
 
@@ -110,7 +110,8 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 - **Chrome and other Chromium browsers** ignore background typing, and their rich text editors (such as X's compose box) don't show up as text fields. Hands asks them to expose their buttons, but typing into web editors needs the app in front, which isn't supported yet.
 - **Typing and key presses only go to an app's active window.** If the agent's window isn't the active one, Hands refuses rather than risk typing into another window.
 - **Some apps only take keyboard shortcuts while in front.** Hands prefers their menus instead.
-- **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. **Hover** isn't supported.
+- **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. Sliders are set through accessibility instead. **Hover** isn't supported.
+- **Clicks and scrolls are checked.** Hands hovers and clicks like a mouse, scrolls with wheel clicks, then with the scroll bar, then trackpad-style, and compares the window before and after. It says so when nothing changed.
 - **Each step takes a few seconds**, because each one is a fresh assistant run.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.

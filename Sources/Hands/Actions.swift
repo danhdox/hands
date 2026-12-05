@@ -10,6 +10,7 @@ struct Action: Codable {
     var text: String?         // type / set_value text, menu path ("File > New"), app name
     var keys: String?         // for key, e.g. "cmd+s", "return"
     var dy: Double?           // for scroll, lines; positive scrolls down
+    var dx: Double?           // for scroll, columns; positive scrolls right
     var window: Int?          // for use_window
     var x2: Double?           // drag destination, screenshot pixels
     var y2: Double?
@@ -57,10 +58,7 @@ enum ActionRunner {
         let name = item.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
         switch action.type {
         case "click":
-            if let item, press(item) { return "clicked \(name)" }
-            guard let point else { throw HandsError.message("I didn't know where to click.") }
-            postClick(at: point, count: 1, right: false, ctx: ctx)
-            return "clicked \(name)"
+            return try await click(item: item, at: point, name: name, ctx: ctx)
         case "drag":
             guard let from = point, let to = dragTarget(of: action, in: ctx) else {
                 throw HandsError.message("A drag needs a start (element or x,y) and an end (to or x2,y2).")
@@ -77,7 +75,7 @@ enum ActionRunner {
             postDrag(from: from, to: to, ctx: ctx)
             try await Task.sleep(nanoseconds: 350_000_000)
             if let before, let after = try? await ScreenGrabber.image(window: ctx.windowID ?? 0),
-               ScreenGrabber.change(before, after, around: from) < 0.004, ScreenGrabber.change(before, after, around: to) < 0.004 {
+               ScreenGrabber.change(before, after, around: from) < 0.002, ScreenGrabber.change(before, after, around: to) < 0.002 {
                 throw HandsError.message("The app ignored the drag from the background (nothing moved). It may only accept drags from the real mouse.")
             }
             let dest = action.to.flatMap { id in ctx.items.first { $0.id == id } }.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
@@ -108,8 +106,9 @@ enum ActionRunner {
             try chooseMenu(action.text ?? "", pid: ctx.pid)
             return "chose \(action.text ?? "") from the menu"
         case "scroll":
-            scroll(lines: action.dy ?? 3, at: point ?? CGPoint(x: ctx.shot.bounds.midX, y: ctx.shot.bounds.midY), ctx: ctx)
-            return "scrolled"
+            let dx = action.dx ?? 0
+            let dy = action.dy ?? (dx == 0 ? 3 : 0)
+            return try await scroll(dy: dy, dx: dx, at: point ?? CGPoint(x: ctx.shot.bounds.midX, y: ctx.shot.bounds.midY), ctx: ctx)
         case "wait":
             try await Task.sleep(nanoseconds: 800_000_000)
             return "waited"
@@ -121,10 +120,11 @@ enum ActionRunner {
     // MARK: Accessibility
 
     /// Presses an element without the mouse: press, else pick/select it, else confirm it.
-    static func press(_ item: AXItem) -> Bool {
-        let el = item.element
+    static func press(_ item: AXItem) -> Bool { press(item.element, role: item.role) }
+
+    static func press(_ el: AXUIElement, role: String) -> Bool {
         if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success { return true }
-        if ["Row", "OutlineRow", "Cell", "Tab"].contains(item.role),
+        if ["Row", "OutlineRow", "Cell", "Tab"].contains(role),
            AXUIElementSetAttributeValue(el, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success { return true }
         if AXUIElementPerformAction(el, kAXPickAction as CFString) == .success { return true }
         return AXUIElementPerformAction(el, kAXConfirmAction as CFString) == .success
@@ -309,24 +309,285 @@ enum ActionRunner {
 
     // MARK: Mouse, sent to the app only
 
-    /// Clicks inside the target window by sending the events to that app alone.
-    /// The real pointer stays where the user left it.
+    /// Places a mouse event at `p` inside the agent's window, as if the pointer were there.
+    private static func stamp(_ e: CGEvent, at p: CGPoint, ctx: ActionContext) {
+        e.location = p
+        if let w = ctx.windowID {
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
+        }
+    }
+
+    /// Moves an invisible pointer over `p` for that app only, so hover states and the view under it are ready.
+    static func hover(_ p: CGPoint, ctx: ActionContext) {
+        guard let e = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left) else { return }
+        stamp(e, at: p, ctx: ctx)
+        e.postToPid(ctx.pid)
+        usleep(40_000)
+    }
+
+    /// Clicks inside the target window by sending the events to that app alone, after hovering there
+    /// like a real pointer. The user's pointer stays where they left it.
     static func postClick(at point: CGPoint, count: Int, right: Bool, ctx: ActionContext) {
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
         let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
         let button: CGMouseButton = right ? .right : .left
+        hover(point, ctx: ctx)
         for clickNumber in 1...max(1, count) {
             for type in [down, up] {
                 guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { continue }
                 e.setIntegerValueField(.mouseEventClickState, value: Int64(clickNumber))
-                if let w = ctx.windowID {
-                    e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
-                    e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
-                }
+                stamp(e, at: point, ctx: ctx)
                 e.postToPid(ctx.pid)
                 usleep(type == down ? 30_000 : 60_000)
             }
         }
+    }
+
+    /// A before/after check of the agent's window: did anything change near `p`, or anywhere in it?
+    /// With no capture available it can't tell, and says yes.
+    private struct Watch {
+        let before: (CGImage, CGRect)?
+        let windowID: CGWindowID
+
+        static func start(_ ctx: ActionContext) async -> Watch {
+            Watch(before: try? await ScreenGrabber.image(window: ctx.windowID ?? 0), windowID: ctx.windowID ?? 0)
+        }
+
+        func changed(near p: CGPoint?, radius: CGFloat = 60, anywhere: Bool = true) async -> Bool {
+            guard let before, let after = try? await ScreenGrabber.image(window: windowID) else { return true }
+            if let p, ScreenGrabber.change(before, after, around: p, radius: radius) > 0.002 { return true }
+            guard anywhere else { return false }
+            let b = after.1
+            return ScreenGrabber.change(before, after, around: CGPoint(x: b.midX, y: b.midY), radius: max(b.width, b.height) / 2) > 0.002
+        }
+    }
+
+    /// Clicks like the user's mouse would, sent to that app only, and checks the window reacted.
+    /// Tries the element's own press, then a hover-and-click at its spot, then whatever the app
+    /// reports at that spot. Some clicks change nothing visible, so that alone isn't an error.
+    static func click(item: AXItem?, at point: CGPoint?, name: String, ctx: ActionContext) async throws -> String {
+        guard item != nil || point != nil else { throw HandsError.message("I didn't know where to click.") }
+        // Hover first and let any hover highlight settle, so it isn't mistaken for the click working.
+        if let point { hover(point, ctx: ctx); try await Task.sleep(nanoseconds: 150_000_000) }
+        let watch = await Watch.start(ctx)
+        if let item, press(item) {
+            // Give a slow reaction (a page loading, a sheet opening) time to show before clicking again,
+            // so a button that did work is never pressed twice.
+            for wait in [300_000_000, 600_000_000] as [UInt64] {
+                try await Task.sleep(nanoseconds: wait)
+                if await watch.changed(near: point) { return "clicked \(name)" }
+            }
+        }
+        guard let point else { return "clicked \(name) (nothing on screen changed)" }
+        postClick(at: point, count: 1, right: false, ctx: ctx)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        if await watch.changed(near: point) { return "clicked \(name)" }
+        if item == nil {
+            // The control the agent saw there on its last look, else whatever the app reports there now.
+            // Apps can lag a moment behind a change (a button fading in after a scroll), so ask twice.
+            let pressable: Set<String> = ["Button", "Link", "CheckBox", "RadioButton", "MenuItem", "MenuButton",
+                                          "PopUpButton", "Cell", "Row", "OutlineRow", "Tab", "DisclosureTriangle", "Incrementor"]
+            let seen = ctx.items.filter { $0.frame.contains(point) && pressable.contains($0.role) }
+                .min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+            var tries: [() -> (AXUIElement, String)?] = []
+            if let seen { tries.append { (seen.element, seen.role) } }
+            tries.append { element(at: point, ctx: ctx) }
+            tries.append { element(at: point, ctx: ctx).flatMap { pressable.contains($0.1) ? $0 : nil } }
+            var pressed: [AXUIElement] = []
+            for (i, next) in tries.enumerated() {
+                if i == tries.count - 1 { try await Task.sleep(nanoseconds: 400_000_000) }
+                guard let (el, role) = next(), !pressed.contains(where: { CFEqual($0, el) }) else { continue }
+                pressed.append(el)
+                guard press(el, role: role) else { continue }
+                for wait in [300_000_000, 500_000_000] as [UInt64] {
+                    try await Task.sleep(nanoseconds: wait)
+                    if await watch.changed(near: point) { return "clicked \(name)" }
+                }
+            }
+        }
+        return "clicked \(name) (nothing on screen changed)"
+    }
+
+    /// The element the app itself reports under `p`, climbing to the nearest one that can be pressed.
+    /// Only if it belongs to the agent's window.
+    static func element(at p: CGPoint, ctx: ActionContext) -> (AXUIElement, String)? {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(ctx.pid), Float(p.x), Float(p.y), &hit) == .success,
+              var el = hit else { return nil }
+        if let id = ctx.windowID, let w = AXSnapshot.windowIDOf(element: el), w != id { return nil }
+        for _ in 0..<12 {
+            let role = (AXSnapshot.string(el, kAXRoleAttribute as String) ?? "").replacingOccurrences(of: "AX", with: "")
+            var names: CFArray?
+            if AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String],
+               list.contains(kAXPressAction as String) || ["Row", "OutlineRow", "Cell", "Tab"].contains(role) {
+                return (el, role)
+            }
+            guard let parent = AXSnapshot.element(el, kAXParentAttribute as String) else { break }
+            el = parent
+        }
+        return nil
+    }
+
+    // MARK: Scrolling
+
+    /// Scrolls whatever is under `p`, the way the user's scroll wheel would, and checks it moved.
+    /// Tries wheel clicks sent to that app, then the scroll area's own scroll bar through
+    /// accessibility, then smooth trackpad-style scrolling, which some apps only follow.
+    static func scroll(dy: Double, dx: Double, at p: CGPoint, ctx: ActionContext) async throws -> String {
+        let vertical = dy != 0
+        let amount = vertical ? dy : dx
+        let dir = vertical ? (dy > 0 ? "down" : "up") : (dx > 0 ? "right" : "left")
+        let area = scrollArea(at: p, ctx: ctx)
+        let bar = area.flatMap { AXSnapshot.element($0, vertical ? "AXVerticalScrollBar" : "AXHorizontalScrollBar") }
+        let barStart = bar.flatMap { AXSnapshot.number($0, kAXValueAttribute as String) }
+        hover(p, ctx: ctx)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let watch = await Watch.start(ctx)
+        let moved = { () async -> Bool in
+            if let bar, let s = barStart, let v = AXSnapshot.number(bar, kAXValueAttribute as String), abs(v - s) > 1e-4 { return true }
+            return await watch.changed(near: p, radius: 160, anywhere: false)
+        }
+        NSLog("Hands scroll: area=%@ bar=%@", area == nil ? "none" : "found", barStart.map { String($0) } ?? "none")
+        postWheel(dy: dy, dx: dx, at: p, ctx: ctx)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        if await moved() { NSLog("Hands scroll: wheel"); return "scrolled \(dir)" }
+        if let area, let bar, let start = barStart {
+            let span = scrollSpan(area, vertical: vertical)
+            let step = span > 0 ? amount * 20 / span : amount * 0.03
+            let next = max(0, min(1, start + step))
+            if next != start, AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: next)) == .success {
+                try await Task.sleep(nanoseconds: 200_000_000)
+                if await moved() { NSLog("Hands scroll: scroll bar"); return "scrolled \(dir)" }
+            }
+        }
+        postSmoothScroll(dy: dy, dx: dx, at: p, ctx: ctx)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        if await moved() { NSLog("Hands scroll: smooth"); return "scrolled \(dir)" }
+        if await reveal(beyond: amount * 20, vertical: vertical, at: p, ctx: ctx) {
+            try await Task.sleep(nanoseconds: 300_000_000)
+            if await moved() { NSLog("Hands scroll: reveal"); return "scrolled \(dir)" }
+        }
+        let end = vertical ? (dy > 0 ? "bottom" : "top") : "edge"
+        throw HandsError.message("Nothing scrolled there. It may already be at the \(end), or the spot isn't scrollable.")
+    }
+
+    /// One wheel click per line, as a mouse sends them.
+    static func postWheel(dy: Double, dx: Double, at p: CGPoint, ctx: ActionContext) {
+        hover(p, ctx: ctx)
+        let rows = min(60, Int(abs(dy).rounded())), cols = min(60, Int(abs(dx).rounded()))
+        for i in 0..<max(1, max(rows, cols)) {
+            let v: Int32 = i < rows ? (dy > 0 ? -1 : 1) : 0
+            let h: Int32 = i < cols ? (dx > 0 ? -1 : 1) : 0
+            guard v != 0 || h != 0,
+                  let e = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: v, wheel2: h, wheel3: 0) else { continue }
+            stamp(e, at: p, ctx: ctx)
+            e.postToPid(ctx.pid)
+            usleep(10_000)
+        }
+    }
+
+    /// A smooth, trackpad-style scroll: began, a run of pixel steps, ended.
+    static func postSmoothScroll(dy: Double, dx: Double, at p: CGPoint, ctx: ActionContext) {
+        let steps = 10
+        let sy = -dy * 20 / Double(steps), sx = -dx * 20 / Double(steps)
+        for i in 0...(steps + 1) {
+            let edge = i == 0 || i == steps + 1
+            let phase: Int64 = i == 0 ? 1 : (i == steps + 1 ? 4 : 2)   // began, changed, ended
+            guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                                  wheel1: edge ? 0 : Int32(sy.rounded()), wheel2: edge ? 0 : Int32(sx.rounded()), wheel3: 0) else { continue }
+            e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            e.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            stamp(e, at: p, ctx: ctx)
+            e.postToPid(ctx.pid)
+            usleep(12_000)
+        }
+    }
+
+    /// The innermost scrollable area under `p` in the agent's window: asked of the app first,
+    /// else found by searching the window.
+    static func scrollArea(at p: CGPoint, ctx: ActionContext) -> AXUIElement? {
+        func scrollable(_ el: AXUIElement) -> Bool {
+            AXSnapshot.string(el, kAXRoleAttribute as String) == (kAXScrollAreaRole as String)
+                && (AXSnapshot.element(el, "AXVerticalScrollBar") != nil || AXSnapshot.element(el, "AXHorizontalScrollBar") != nil)
+        }
+        var hit: AXUIElement?
+        if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(ctx.pid), Float(p.x), Float(p.y), &hit) == .success,
+           var el = hit, ctx.windowID == nil || AXSnapshot.windowIDOf(element: el) == ctx.windowID {
+            for _ in 0..<40 {
+                if scrollable(el) { return el }
+                guard let parent = AXSnapshot.element(el, kAXParentAttribute as String) else { break }
+                el = parent
+            }
+        }
+        guard let id = ctx.windowID, let window = AXSnapshot.axWindow(pid: ctx.pid, windowID: id) else { return nil }
+        var best: (AXUIElement, CGFloat)?
+        var queue = [window], seen = 0
+        while !queue.isEmpty, seen < 3000 {
+            let el = queue.removeFirst()
+            seen += 1
+            if scrollable(el), let f = AXSnapshot.windowFrameOf(el), f.contains(p), f.width * f.height < (best?.1 ?? .infinity) {
+                best = (el, f.width * f.height)
+            }
+            queue += AXSnapshot.elements(el, kAXChildrenAttribute as String)
+        }
+        return best?.0
+    }
+
+    /// Scrolls the way web pages and Chromium apps (Chrome, Electron apps) allow from the background.
+    /// Their scroll containers aren't exposed, but every element can scroll itself into view, and
+    /// elements out of view are listed pinned to the window's edge, one point tall. So: bring the
+    /// nearest hidden ones in the scroll direction into view, one after another, until the content
+    /// has moved about `distance` points (measured on an element that stays in view).
+    static func reveal(beyond distance: Double, vertical: Bool, at p: CGPoint, ctx: ActionContext) async -> Bool {
+        guard let id = ctx.windowID, let window = AXSnapshot.axWindow(pid: ctx.pid, windowID: id),
+              let win = AXSnapshot.windowFrameOf(window) else { return false }
+        let forward = distance > 0
+        func inLine(_ f: CGRect) -> Bool { vertical ? (f.minX <= p.x && f.maxX >= p.x) : (f.minY <= p.y && f.maxY >= p.y) }
+        func thin(_ f: CGRect) -> Bool { (vertical ? f.height : f.width) <= 1.5 }
+        func hidden(_ f: CGRect) -> Bool {
+            guard thin(f) else { return false }
+            if vertical { return forward ? f.minY >= win.maxY - 1.5 : f.maxY <= win.minY + 1.5 }
+            return forward ? f.minX >= win.maxX - 1.5 : f.maxX <= win.minX + 1.5
+        }
+        // Leaves in document order, in line with the spot.
+        var leaves: [(AXUIElement, CGRect)] = []
+        var stack = [window], seen = 0
+        while let el = stack.popLast(), seen < 6000 {
+            seen += 1
+            let kids = AXSnapshot.elements(el, kAXChildrenAttribute as String)
+            if kids.isEmpty, let f = AXSnapshot.windowFrameOf(el), inLine(f) { leaves.append((el, f)) }
+            stack += kids.reversed()
+        }
+        var targets = leaves.filter { hidden($0.1) }.map(\.0)
+        if !forward { targets.reverse() }                      // nearest first
+        // Measure on everything in view: fixed headers don't move, the scrolled content does.
+        let refs = leaves.filter { !thin($0.1) && win.contains($0.1) }.prefix(40).map { ($0.0, $0.1) }
+        guard !targets.isEmpty, !refs.isEmpty else { return false }
+        let pos = { (f: CGRect) -> Double in Double(vertical ? f.minY : f.minX) }
+        func movedSoFar() -> Double {
+            refs.map { el, start in
+                guard let f = AXSnapshot.windowFrameOf(el), !thin(f) else { return Double.infinity }   // scrolled out of view
+                return abs(pos(f) - pos(start))
+            }.max() ?? 0
+        }
+        // Nearest first, then step outward until far enough. (Apps may bring an element further in
+        // than strictly needed, so one step can already cover the distance.)
+        var index = 0
+        for _ in 0..<24 where index < targets.count {
+            AXUIElementPerformAction(targets[index], "AXScrollToVisible" as CFString)
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            if movedSoFar() >= abs(distance) * 0.8 { break }
+            index += 1
+        }
+        return movedSoFar() > 0
+    }
+
+    /// How far a scroll area's content can move, in points (content length minus what's visible), or 0 if unknown.
+    private static func scrollSpan(_ area: AXUIElement, vertical: Bool) -> Double {
+        guard let visible = AXSnapshot.windowFrameOf(area),
+              let content = AXSnapshot.elements(area, "AXContents").compactMap(AXSnapshot.windowFrameOf).first else { return 0 }
+        return Double(vertical ? content.height - visible.height : content.width - visible.width)
     }
 
     /// Sets a slider and confirms it took. Pages often accept a new value without applying it, so
@@ -367,10 +628,7 @@ enum ActionRunner {
         func post(_ type: CGEventType, _ p: CGPoint) {
             guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return }
             e.setIntegerValueField(.mouseEventClickState, value: 1)
-            if let w = ctx.windowID {
-                e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
-                e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
-            }
+            stamp(e, at: p, ctx: ctx)
             e.postToPid(ctx.pid)
         }
         // Hover first, as a real pointer would, so the view under it is ready for the press.
@@ -386,17 +644,6 @@ enum ActionRunner {
         }
         usleep(40_000)
         post(.leftMouseUp, b)
-    }
-
-    static func scroll(lines: Double, at point: CGPoint, ctx: ActionContext) {
-        guard let e = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1,
-                              wheel1: Int32(-lines.rounded()), wheel2: 0, wheel3: 0) else { return }
-        e.location = point
-        if let w = ctx.windowID {
-            e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
-            e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
-        }
-        e.postToPid(ctx.pid)
     }
 
     private static let keyCodes: [String: CGKeyCode] = {
@@ -434,3 +681,4 @@ enum ActionRunner {
         throw HandsError.message("I couldn't find an app called \(name).")
     }
 }
+

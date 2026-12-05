@@ -14,18 +14,24 @@ struct AgentIdentity {
 
     private struct Known {
         let key: String, name: String, hex: UInt32?, match: [String], apps: [String], symbol: String
+        /// Bundle ids to find the app by when its name differs, and an icon file inside it that is the agent's own logo.
+        var bundles: [String] = []
+        var iconResource: String? = nil
     }
 
     // Colours are each product's familiar accent. `hex == nil` takes the colour from the app's icon.
     private static let known: [Known] = [
         Known(key: "claude", name: "Claude", hex: 0xD97757, match: ["claude"], apps: ["Claude"], symbol: "sparkle"),
-        Known(key: "codex", name: "Codex", hex: 0x10A37F, match: ["codex"], apps: ["Codex"], symbol: "chevron.left.forwardslash.chevron.right"),
+        // The Codex app ships as "ChatGPT.app" (bundle com.openai.codex); its Codex logo is a resource inside it.
+        Known(key: "codex", name: "Codex", hex: nil, match: ["codex"], apps: ["Codex"], symbol: "chevron.left.forwardslash.chevron.right",
+              bundles: ["com.openai.codex"], iconResource: "icon-codex-light.png"),
         Known(key: "antigravity", name: "Antigravity", hex: 0x4285F4, match: ["antigravity", "agy"], apps: ["Antigravity", "Antigravity IDE"], symbol: "arrow.up.circle"),
         Known(key: "gemini", name: "Gemini", hex: 0x6C8CF5, match: ["gemini"], apps: ["Gemini"], symbol: "sparkles"),
         Known(key: "grok", name: "Grok", hex: 0x8E8E93, match: ["grok"], apps: ["Grok"], symbol: "circle.slash"),
         Known(key: "muse", name: "Muse", hex: nil, match: ["muse"], apps: ["Muse"], symbol: "wand.and.stars"),
         Known(key: "cursor", name: "Cursor", hex: 0x7A7AFF, match: ["cursor"], apps: ["Cursor"], symbol: "cursorarrow"),
-        Known(key: "chatgpt", name: "ChatGPT", hex: 0x10A37F, match: ["chatgpt", "openai"], apps: ["ChatGPT"], symbol: "bubble.left"),
+        Known(key: "chatgpt", name: "ChatGPT", hex: 0x10A37F, match: ["chatgpt", "openai"], apps: [], symbol: "bubble.left",
+              bundles: ["com.openai.chat"]),
     ]
 
     private static var cache: [String: AgentIdentity] = [:]
@@ -87,15 +93,45 @@ struct AgentIdentity {
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                          bytesPerRow: 0, bitsPerPixel: 0),
               let c = color.usingColorSpace(.deviceRGB) else { return nil }
+        // What differs from the tile, 0...1, ignoring the tile's own rim (edge shading, outline).
+        let lo = side * 15 / 100, hi = side - lo
+        var weight = [Double](repeating: 0, count: side * side)
+        var satSum = 0.0, satN = 0.0
+        for y in (lo + 1)..<hi { for x in (lo + 1)..<hi {
+            let p = px(x, y)
+            let d = sqrt(pow(p.r - bg.r, 2) + pow(p.g - bg.g, 2) + pow(p.b - bg.b, 2))
+            let k = max(0, min(1, (d - 0.12) / 0.22)) * p.a
+            weight[y * side + x] = k
+            if k > 0.5 { satSum += saturation(p.r, p.g, p.b); satN += 1 }
+        } }
+        // A colourful mark (Codex's cloud, Antigravity's arch) is the logo as it is: keep its colours,
+        // including what sits inside it (the cloud's ">_"). A plain mark is painted in the agent's colour.
+        let keepColours = satN > 0 && satSum / satN > 0.3
+        var inside = [Bool](repeating: false, count: side * side)
+        if keepColours {
+            // Outside = tile pixels reachable from the edge without crossing the mark; the rest is the logo.
+            var outside = [Bool](repeating: false, count: side * side)
+            var stack: [Int] = []
+            for i in 0..<side { stack += [i, (side - 1) * side + i, i * side, i * side + side - 1] }
+            while let i = stack.popLast() {
+                guard !outside[i], weight[i] < 0.5 else { continue }
+                outside[i] = true
+                let x = i % side, y = i / side
+                if x > 0 { stack.append(i - 1) }; if x < side - 1 { stack.append(i + 1) }
+                if y > 0 { stack.append(i - side) }; if y < side - 1 { stack.append(i + side) }
+            }
+            for y in (lo + 1)..<hi { for x in (lo + 1)..<hi where !outside[y * side + x] { inside[y * side + x] = true } }
+        }
         var covered = 0, minX = side, minY = side, maxX = 0, maxY = 0
         for y in 0..<side { for x in 0..<side {
             let p = px(x, y)
-            // The tile's own rim (edge shading, outline) isn't part of the mark.
-            let lo = side * 15 / 100, hi = side - lo
-            guard x > lo, x < hi, y > lo, y < hi else { out.setColor(NSColor(deviceRed: 0, green: 0, blue: 0, alpha: 0), atX: x, y: y); continue }
-            let d = sqrt(pow(p.r - bg.r, 2) + pow(p.g - bg.g, 2) + pow(p.b - bg.b, 2))
-            let k = max(0, min(1, (d - 0.12) / 0.22)) * p.a
-            out.setColor(NSColor(deviceRed: c.redComponent, green: c.greenComponent, blue: c.blueComponent, alpha: k), atX: x, y: y)
+            let i = y * side + x
+            let k = inside[i] ? p.a : weight[i]
+            if keepColours {
+                out.setColor(NSColor(deviceRed: p.r, green: p.g, blue: p.b, alpha: k), atX: x, y: y)
+            } else {
+                out.setColor(NSColor(deviceRed: c.redComponent, green: c.greenComponent, blue: c.blueComponent, alpha: k), atX: x, y: y)
+            }
             if k > 0.5 { covered += 1; minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y) }
         } }
         // A real mark covers part of the tile, not none of it and not most of it.
@@ -114,6 +150,11 @@ struct AgentIdentity {
         return img
     }
 
+    private static func saturation(_ r: Double, _ g: Double, _ b: Double) -> Double {
+        let mx = max(r, g, b), mn = min(r, g, b)
+        return mx <= 0 ? 0 : (mx - mn) / mx
+    }
+
     /// Hands' own voice and typed agents: badged with whichever assistant powers them.
     @MainActor static func forBackend(_ backend: AssistantBackend) -> AgentIdentity {
         let client: String
@@ -128,14 +169,19 @@ struct AgentIdentity {
     }
 
     private static func make(_ k: Known, hostApp: String?) -> AgentIdentity {
-        let appIcon = appPath(named: k.apps, hostApp: hostApp).map { NSWorkspace.shared.icon(forFile: $0) }
+        let app = appPath(named: k.apps, bundles: k.bundles, hostApp: hostApp)
+        let ownLogo = app.flatMap { path in k.iconResource.flatMap { NSImage(contentsOfFile: "\(path)/Contents/Resources/\($0)") } }
+        let appIcon = ownLogo ?? app.map { NSWorkspace.shared.icon(forFile: $0) }
         let color = k.hex.map(rgb) ?? appIcon.flatMap(dominantColor) ?? .systemGray
         return AgentIdentity(key: k.key, name: k.name, color: readable(color), icon: appIcon ?? glyph(k.symbol, color: color))
     }
 
     /// The agent's app on this Mac: the host app if it matches, else one in the Applications folders.
-    private static func appPath(named names: [String], hostApp: String?) -> String? {
+    private static func appPath(named names: [String], bundles: [String], hostApp: String?) -> String? {
         if let hostApp, names.contains(where: { hostApp.localizedCaseInsensitiveContains($0) }) { return hostApp }
+        for b in bundles {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) { return url.path }
+        }
         let dirs = ["/Applications", "\(NSHomeDirectory())/Applications", "/System/Applications"]
         for dir in dirs { for n in names {
             let p = "\(dir)/\(n).app"
