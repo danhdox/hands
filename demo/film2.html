@@ -1,0 +1,556 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Hands launch film v2</title>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #fff; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #1b1a18; -webkit-font-smoothing: antialiased; }
+  .scene { position: absolute; inset: 0; overflow: hidden; visibility: hidden; }
+  .fill { position: absolute; inset: 0; }
+  .white { background: radial-gradient(1500px 900px at 50% 45%, #ffffff, #f4f4f2 80%, #ecebe8); }
+  .orange { background: radial-gradient(1400px 900px at 40% 35%, #f08a52, #e8743b 55%, #d9622c); }
+  .cam { position: absolute; inset: 0; transform-origin: 50% 50%; }
+  .abs { position: absolute; left: 0; top: 0; }
+  .ctr { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); white-space: nowrap; }
+  .big { font-weight: 700; letter-spacing: -0.055em; line-height: .9; }
+  .mono { font-family: "SF Mono", Menlo, monospace; }
+  .glass { background: rgba(255,255,255,.72); backdrop-filter: blur(20px) saturate(1.6);
+           box-shadow: 0 0 0 1px rgba(255,255,255,.6) inset, 0 10px 30px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.08); }
+  #grain { position: absolute; inset: 0; opacity: .05; mix-blend-mode: multiply; pointer-events: none; z-index: 50; }
+
+  /* agent pointer: the shipped shape, badge and card */
+  .agent { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .agent .arrow { position: absolute; left: 0; top: 0; overflow: visible; }
+  .agent .badge { position: absolute; width: 18px; height: 18px; left: 12px; top: -37px; border-radius: 5px; }
+  .agent .acard { position: absolute; left: 38px; top: 6px; border-radius: 10px; padding: 5px 9px 6px; font-size: 10.5px; font-weight: 600;
+                  white-space: nowrap; color: #1b1a18; background: rgba(255,255,255,.9); box-shadow: 0 4px 14px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.08); }
+  .ring { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; border: 4px solid; opacity: 0; }
+
+  /* scene A */
+  #aWord { font-size: 330px; color: #1b1a18; }
+  #aWord span { display: inline-block; }
+  .bigArrow { position: absolute; left: 0; top: 0; overflow: visible; }
+
+  /* scene B */
+  #bLines { position: absolute; left: 190px; top: 330px; color: #fff; font-size: 128px; }
+  #bLines .w { display: inline-block; margin-right: .22em; }
+  #bReel { position: absolute; left: 1010px; top: 700px; color: rgba(255,255,255,.95); font-size: 42px; line-height: 1.5; }
+  #bReel div { white-space: pre; }
+  #bKeys { position: absolute; left: 196px; top: 700px; color: rgba(255,255,255,.6); font-size: 42px; line-height: 1.5; }
+
+  /* scene C/D/E: keys */
+  .key { position: absolute; top: 50%; font-weight: 600; line-height: 1; transform-origin: 50% 50%; }
+  .yb { position: absolute; background: #ffe000; }
+  #you { position: absolute; }
+  #youTag { position: absolute; left: 30px; top: 34px; padding: 7px 14px 8px; border-radius: 999px; font-size: 22px; font-weight: 600; color: #fff; background: #1b1a18; white-space: nowrap; }
+
+  /* scene F: windows over a sky */
+  #sky { position: absolute; left: -240px; top: -160px; }
+  .win { position: absolute; border-radius: 18px; overflow: hidden; background: #fbfaf8;
+         box-shadow: 0 40px 90px rgba(120,60,20,.28), 0 10px 26px rgba(120,60,20,.16), 0 0 0 1px rgba(0,0,0,.06); }
+  .bar { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 16px; background: #f1efec; border-bottom: 1px solid #e6e3df; font-size: 14px; font-weight: 600; color: #5d5a55; }
+  .bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .bar i:nth-child(2) { background: #febc2e; } .bar i:nth-child(3) { background: #28c840; }
+  .bar span { margin-left: 10px; }
+  .rest { display: flex; align-items: center; gap: 14px; padding: 13px 18px; border-bottom: 1px solid #eeebe7; }
+  .rest .th { width: 58px; height: 58px; border-radius: 12px; flex: none; }
+  .rest .nm { font-size: 18px; font-weight: 700; } .rest .sb { font-size: 13px; color: #8a867f; margin-top: 3px; }
+  .rest .rv { margin-left: auto; background: #1b1a18; color: #fff; font-size: 14px; font-weight: 600; padding: 8px 14px; border-radius: 999px; }
+  .hr { position: absolute; left: 16px; font-size: 13px; color: #9a968f; }
+  .hl { position: absolute; left: 70px; right: 14px; height: 1px; background: #ece9e4; }
+  #calEvt { position: absolute; left: 76px; right: 20px; border-radius: 10px; background: #5b6cf0; color: #fff; padding: 9px 12px; font-size: 15px; font-weight: 600; opacity: 0; }
+  #notesTxt { padding: 18px 22px; font-size: 19px; line-height: 1.5; white-space: pre-wrap; }
+  #fWords { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; color: #1b1a18; }
+  #fSmall { font-size: 58px; font-weight: 600; letter-spacing: -0.03em; }
+  #fSwap { position: relative; height: 190px; width: 1200px; }
+  #fSwap div { position: absolute; left: 0; right: 0; top: 0; font-size: 190px; }
+  .tag { position: absolute; padding: 6px 11px; border-radius: 8px; font-size: 15px; color: #1b1a18; white-space: nowrap; }
+
+  /* scene G/J/K: the Hands mark */
+  .mark { position: absolute; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f6965e, #e8743b 55%, #d35f29);
+          box-shadow: 0 30px 70px rgba(200,90,30,.35), 0 0 0 1px rgba(255,255,255,.25) inset; }
+  .mark svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+
+  /* scene H: pill marquee */
+  #rows { position: absolute; left: -400px; top: -260px; width: 2720px; transform-origin: 1360px 800px; }
+  .row { position: relative; height: 128px; margin-bottom: 22px; white-space: nowrap; }
+  .row .strip { position: absolute; left: 0; top: 0; display: flex; gap: 22px; }
+  .pill { height: 128px; border-radius: 999px; display: flex; align-items: center; justify-content: center; padding: 0 56px; font-size: 62px; font-weight: 600; letter-spacing: -0.03em; }
+  .pill.o { border: 4px solid rgba(255,255,255,.75); color: rgba(255,255,255,.9); }
+  .pill.s { background: #fff; color: #e8743b; }
+  .pill.c { width: 128px; padding: 0; border: 4px solid rgba(255,255,255,.75); color: #fff; }
+
+  /* scene I: cards */
+  .card { position: absolute; border-radius: 26px; background: #fff; box-shadow: 0 30px 70px rgba(120,40,0,.28), 0 0 0 1px rgba(0,0,0,.04); padding: 26px 30px; }
+  #term { background: #1d1c1a; color: #e9e6e1; font-size: 22px; line-height: 1.6; }
+  #term b { color: #f2a77c; font-weight: 600; }
+  #term .dim { color: #8f8a82; }
+  .btn { display: inline-block; padding: 10px 20px; border-radius: 999px; font-size: 20px; font-weight: 600; }
+  #iHead { color: #fff; font-size: 104px; text-align: center; }
+
+  /* scene K */
+  #kWord { font-size: 210px; }
+  #kWord span { display: inline-block; }
+  #kSub { font-size: 44px; font-weight: 500; color: #6b6760; letter-spacing: -0.015em; }
+  #kUrl { font-size: 32px; font-weight: 600; color: #9a958d; letter-spacing: -0.005em; }
+  #kUrl b { color: #e8743b; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<!-- A: title, arrowheads sweep -->
+<div class="scene" id="A"><div class="fill white"></div><div class="cam" id="Acam">
+  <div class="ctr big" id="aWord"></div>
+</div></div>
+
+<!-- B: orange, the line, rolling tool names -->
+<div class="scene" id="B"><div class="fill orange"></div><div class="cam" id="Bcam">
+  <div id="bLines" class="big"><div><span class="w">AI</span><span class="w">agents</span><span class="w">get</span></div><div><span class="w">their</span><span class="w">own</span><span class="w">cursor.</span></div></div>
+  <div id="bKeys" class="mono"></div>
+  <div id="bReel" class="mono"></div>
+</div></div>
+
+<!-- C/D/E: ⌘⌥, yellow steps, agents around the keys -->
+<div class="scene" id="C"><div class="fill orange" id="Cbg"></div><div class="fill white" id="Cwhite" style="opacity:0"></div>
+  <div id="ybs"></div>
+  <div class="cam" id="Ccam">
+    <div class="key" id="kCmd">⌘</div><div class="key" id="kOpt">⌥</div>
+  </div>
+  <div class="cam" id="Ecam"></div>
+</div>
+
+<!-- F: windows over a sky -->
+<div class="scene" id="F"><canvas id="sky" width="2400" height="1400"></canvas><div class="cam" id="Fcam" style="perspective:2200px"></div></div>
+
+<!-- G: the mark -->
+<div class="scene" id="G"><div class="fill white"></div><div class="cam" id="Gcam"></div><div class="fill orange" id="Gfill" style="clip-path: circle(0px at 50% 50%)"></div></div>
+
+<!-- H: pill marquee -->
+<div class="scene" id="H"><div class="fill orange"></div><div id="rows"></div></div>
+
+<!-- I: cards -->
+<div class="scene" id="I"><div class="fill orange"></div><div class="cam" id="Icam"></div></div>
+
+<!-- J + K: marks chain into the Hands mark, then the lockup -->
+<div class="scene" id="J"><div class="fill white"></div><div class="cam" id="Jcam"></div></div>
+
+<canvas id="grain" width="960" height="540"></canvas>
+
+<script type="importmap">{ "imports": { "gsap": "./node_modules/gsap/index.js" } }</script>
+<script type="module">
+import { gsap } from "gsap";
+gsap.ticker.remove(gsap.updateRoot);
+gsap.ticker.lagSmoothing(0);
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const eo = x => 1 - Math.pow(1 - clamp(x), 4);
+const ORANGE = '#E8743B', INK = '#1b1a18', YELLOW = '#FFE000';
+const AG = {
+  claude: { c: '#D97757', m: 'Claude' }, codex: { c: '#5B6CF0', m: 'Codex' }, gemini: { c: '#6C8CF5', m: 'Gemini' },
+  antigravity: { c: '#4285F4', m: 'Antigravity' }, cursor: { c: '#7A7AFF', m: 'Cursor' },
+};
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// ---------- the shipped pointer shape (PointerShape in the app)
+const OUTLINE = [[2, 2], [19.5, 8.2], [11.4, 11.4], [8.2, 19.5]], RADII = [1.5, 2.4, 2.5, 2.4];
+function roundedPath(pts, radii) {
+  const n = pts.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const s = mid(pts[n - 1], pts[0]);
+  let d = `M${s[0].toFixed(2)} ${s[1].toFixed(2)}`;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    const v1 = [a[0] - p[0], a[1] - p[1]], v2 = [b[0] - p[0], b[1] - p[1]];
+    const l1 = Math.hypot(...v1), l2 = Math.hypot(...v2);
+    const u1 = [v1[0] / l1, v1[1] / l1], u2 = [v2[0] / l2, v2[1] / l2];
+    const ang = Math.acos(clamp(u1[0] * u2[0] + u1[1] * u2[1], -1, 1));
+    const t = radii[i] / Math.tan(ang / 2);
+    const A = [p[0] + u1[0] * t, p[1] + u1[1] * t], B = [p[0] + u2[0] * t, p[1] + u2[1] * t];
+    const cross = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]);
+    d += ` L${A[0].toFixed(2)} ${A[1].toFixed(2)} A${radii[i].toFixed(2)} ${radii[i].toFixed(2)} 0 0 ${cross > 0 ? 1 : 0} ${B[0].toFixed(2)} ${B[1].toFixed(2)}`;
+  }
+  return d + ' Z';
+}
+const PATH = roundedPath(OUTLINE, RADII);
+// The arrowhead scaled by s and turned by rot degrees about the point (8, 8) inside it, placed at (cx, cy).
+function arrowAt(cx, cy, s, rot) {
+  const r = rot * Math.PI / 180, c = Math.cos(r), si = Math.sin(r);
+  const pts = OUTLINE.map(([x, y]) => { const dx = (x - 8) * s, dy = (y - 8) * s; return [cx + dx * c - dy * si, cy + dx * si + dy * c]; });
+  return roundedPath(pts, RADII.map(v => v * s));
+}
+const arrowSVG = (color, sw = 1.5) => `<path d="${PATH}" fill="${color}" stroke="#fff" stroke-width="${sw}" stroke-linejoin="round" style="filter: drop-shadow(0 1.2px 1.25px rgba(0,0,0,.3))"/>`;
+function agent(parent, key, scale, card) {
+  const el = document.createElement('div');
+  el.className = 'agent';
+  el.innerHTML = `<svg class="arrow" width="22" height="22" viewBox="0 0 22 22">${arrowSVG(AG[key].c)}</svg>` +
+    `<img class="badge" src="marks/${AG[key].m}.png">` + (card ? `<div class="acard">${card}</div>` : '');
+  el.dataset.s = scale;
+  parent.appendChild(el);
+  return el;
+}
+function ring(parent, color) { const d = document.createElement('div'); d.className = 'ring'; d.style.borderColor = color; parent.appendChild(d); return d; }
+const markSVG = `<svg viewBox="0 0 100 100"><g transform="translate(32 30) scale(1.9)"><path d="${PATH}" fill="#fff"/></g></svg>`;
+function mark(parent, size) { const d = document.createElement('div'); d.className = 'mark'; d.style.width = d.style.height = size + 'px'; d.innerHTML = markSVG; parent.appendChild(d); return d; }
+
+// ---------- the shipped motion model: a slight arc, Fitts-style duration, minimum-jerk timing
+const glideTime = d => d < 2 ? 0 : clamp(0.16 + 0.1 * Math.log2(1 + d / 18), 0.24, 0.85);
+const minJerk = u => u * u * u * (10 - 15 * u + 6 * u * u);
+function track(start, moves) {
+  let from = start; const segs = [];
+  for (const m of moves) {
+    const dx = m.x - from.x, dy = m.y - from.y, d = Math.hypot(dx, dy);
+    const bow = Math.min(d * 0.12, 48) * (dx >= 0 ? 1 : -1), nx = -dy / (d || 1), ny = dx / (d || 1);
+    segs.push({ at: m.at, dur: m.dur || glideTime(d / 2.2), from, to: { x: m.x, y: m.y }, c: { x: from.x + dx / 2 + nx * bow, y: from.y + dy / 2 + ny * bow } });
+    from = { x: m.x, y: m.y };
+  }
+  return t => {
+    let p = start, v = 0;
+    for (const s of segs) {
+      if (t < s.at) break;
+      const u = s.dur ? clamp((t - s.at) / s.dur) : 1, e = minJerk(u), k = 1 - e;
+      p = u >= 1 ? s.to : { x: k * k * s.from.x + 2 * k * e * s.c.x + e * e * s.to.x, y: k * k * s.from.y + 2 * k * e * s.c.y + e * e * s.to.y };
+      v = u > 0 && u < 1 ? (s.to.x - s.from.x) / s.dur * 30 * u * u * (1 - u) * (1 - u) : 0;
+    }
+    return { ...p, lean: clamp(-v / 4000, -0.2, 0.2) };
+  };
+}
+function place(el, p, t) { const s = +el.dataset.s; el.style.transform = `translate(${p.x}px,${p.y}px) scale(${s}) rotate(${(p.lean || 0)}rad)`; }
+function ringAt(r, x, y, at, t) {
+  const u = (t - at) / 0.45;
+  if (u < 0 || u > 1) { r.style.opacity = 0; return; }
+  r.style.opacity = (1 - u) * 0.95; r.style.transform = `translate(${x}px,${y}px) scale(${0.5 + 1.1 * eo(u)})`;
+}
+
+// ---------- scenes and their time windows
+const SCENES = { A: [0, 1.62], B: [1.3, 2.5], C: [2.5, 5.12], F: [4.8, 7.0], G: [7.0, 7.75], H: [7.5, 8.62], I: [8.45, 10.0], J: [10.0, 14.01] };
+const tl = gsap.timeline({ paused: true, defaults: { ease: 'expo.out' } });
+// entrance: from bigger and blurred, sharpening as it slows
+const enter = (targets, at, o = {}) => tl.fromTo(targets, { opacity: 0, scale: o.from ?? 1.22, filter: `blur(${o.blur ?? 30}px)`, y: o.y ?? 0 },
+  { opacity: 1, scale: 1, filter: 'blur(0px)', y: 0, duration: o.dur ?? 0.42, stagger: o.stagger ?? 0.07, ease: o.ease ?? 'expo.out', immediateRender: false }, at);
+const exit = (targets, at, o = {}) => tl.to(targets, { opacity: 0, y: o.y ?? -40, filter: `blur(${o.blur ?? 24}px)`, duration: o.dur ?? 0.18, ease: 'power2.in', stagger: o.stagger ?? 0 }, at);
+
+// ============ A: "Hands", with arrowheads sweeping across ============
+$('aWord').innerHTML = [...'Hands'].map(c => `<span>${c}</span>`).join('');
+const aSweeps = [0, 1].map(i => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('class', 'bigArrow'); s.setAttribute('width', 1920); s.setAttribute('height', 1080);
+  s.innerHTML = `<defs><linearGradient id="ag${i}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6a06c"/><stop offset="1" stop-color="#e2672f"/></linearGradient></defs><path fill="url(#ag${i})"/>`;
+  $('Acam').appendChild(s); return s.querySelector('path');
+});
+const aAgent = agent($('Acam'), 'claude', 6);
+const aTrack = track({ x: 1560, y: 800 }, [{ at: 0.62, x: 1236, y: 600, dur: 0.42 }]);
+const aRing = ring($('Acam'), AG.claude.c);
+const CLICK_A = { x: 1236, y: 600, at: 1.1 };
+tl.fromTo('#aWord span', { y: 0 }, { y: 0, duration: 0.01 }, 0);
+tl.to('#aWord span', { y: (i) => [0, 0, 0, -26, 0][i], duration: 0.12, ease: 'power2.out' }, CLICK_A.at)
+  .to('#aWord span', { y: 0, duration: 0.3, ease: 'power2.out' }, CLICK_A.at + 0.12);
+
+// ============ B: orange line and rolling tool names ============
+const TOOLS = ['hands_look  Safari', 'hands_act   click “Reserve”', 'hands_act   type “Dinner”', 'hands_draw  ring + arrow'];
+const GLY = 'abcdefghijklmnopqrstuvwxyz_#&@%$0123456789';
+function reel(text, start, t, cps = 40) {   // each character rolls through glyphs before landing, left to right
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const land = start + i / cps;
+    if (t < land - 0.25) { out += ' '; continue; }
+    if (t >= land || text[i] === ' ') { out += text[i]; continue; }
+    out += GLY[(Math.floor(t * 40) * 7 + i * 13) % GLY.length];
+  }
+  return out;
+}
+enter('#bLines .w', 1.55, { stagger: 0.05, dur: 0.45, from: 1.3, blur: 36, y: 30 });
+
+// ============ C/D/E: ⌘⌥ slam, yellow steps, agents work around the keys ============
+// yellow step blocks (like the reference's stepping boxes), behind the keys
+const YB = [[0, 0, 400, 640], [380, 220, 420, 860], [760, 0, 420, 760], [1140, 300, 400, 780], [1520, 0, 400, 1080], [0, 600, 420, 480], [760, 700, 420, 380]];
+YB.forEach(([x, y, w, h]) => $('ybs').insertAdjacentHTML('beforeend', `<div class="yb" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;opacity:0"></div>`));
+const kC = $('kCmd'), kO = $('kOpt');
+const E = $('Ecam');
+const you = document.createElement('div'); you.id = 'you';
+you.innerHTML = `<svg width="44" height="64" viewBox="0 0 14 21" style="overflow:visible;filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))"><path d="M1 1 L1 17 L5 13 L8 19.6 L10.6 18.5 L7.8 12.2 L13.4 12.2 Z" fill="#000" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg><div id="youTag">your cursor</div>`;
+E.appendChild(you);
+const YOU = { x: 930, y: 800 };
+const eAgents = [
+  { k: 'claude', card: 'Booking dinner in Safari', start: { x: -120, y: 260 }, moves: [{ at: 3.5, x: 330, y: 250 }, { at: 4.15, x: 520, y: 330 }], click: 4.45 },
+  { k: 'codex', card: 'Adding it to Calendar', start: { x: 2050, y: 230 }, moves: [{ at: 3.56, x: 1380, y: 210 }, { at: 4.25, x: 1240, y: 290 }], click: 4.55 },
+  { k: 'gemini', card: 'Replying to Sam', start: { x: -140, y: 820 }, moves: [{ at: 3.62, x: 330, y: 700 }, { at: 4.35, x: 450, y: 760 }], click: 4.68 },
+  { k: 'antigravity', card: 'Fixing the build', start: { x: 2060, y: 900 }, moves: [{ at: 3.68, x: 1450, y: 780 }, { at: 4.42, x: 1330, y: 720 }], click: 4.8 },
+].map(a => ({ ...a, el: agent(E, a.k, 3.4, a.card), tr: track(a.start, a.moves), rg: ring(E, AG[a.k].c) }));
+eAgents.forEach(a => { a.end = a.moves[a.moves.length - 1]; a.cardEl = a.el.querySelector('.acard'); });
+const CLICK_E = { x: 520, y: 330, at: 4.45 };   // Claude's click opens the next scene
+
+// ============ F: windows over a sky ============
+(function drawSky() {
+  const c = $('sky'), g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 1400);
+  grd.addColorStop(0, '#ee9a66'); grd.addColorStop(0.45, '#f6c3a0'); grd.addColorStop(1, '#fcece1');
+  g.fillStyle = grd; g.fillRect(0, 0, 2400, 1400);
+  for (let k = 0; k < 9; k++) {
+    const cx = 120 + rnd() * 2160, cy = 300 + rnd() * 1000, w = 320 + rnd() * 380;
+    for (let j = 0; j < 46; j++) {
+      const x = cx + (rnd() - 0.5) * w * 1.6, y = cy + (rnd() - 0.7) * w * 0.32, r = 50 + rnd() * w * 0.28;
+      const rg = g.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, 'rgba(255,255,255,.55)'); rg.addColorStop(0.6, 'rgba(255,250,246,.22)'); rg.addColorStop(1, 'rgba(255,248,242,0)');
+      g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+  }
+})();
+const F = $('Fcam');
+const RESTS = [['Kin Ramen', 'Japanese · 4.6 ★', 'linear-gradient(135deg,#f2c27b,#c9733d)'], ["Lucia's", 'Italian · 4.8 ★', 'linear-gradient(135deg,#f0a38c,#b9473a)'],
+  ['Saffron Room', 'Indian · 4.5 ★', 'linear-gradient(135deg,#f5d37a,#d08a2a)'], ['Little Bao', 'Taiwanese · 4.4 ★', 'linear-gradient(135deg,#e8b6c8,#a05a7a)']];
+F.insertAdjacentHTML('beforeend', `
+ <div class="win" id="wSaf" style="left:110px;top:170px;width:620px;height:430px"><div class="bar"><i></i><i></i><i></i><span>Safari · Friday dinner</span></div>
+   ${RESTS.map(([n, s, g]) => `<div class="rest"><div class="th" style="background:${g}"></div><div><div class="nm">${n}</div><div class="sb">${s}</div></div><div class="rv">Reserve</div></div>`).join('')}</div>
+ <div class="win" id="wNotes" style="left:260px;top:650px;width:470px;height:290px"><div class="bar"><i></i><i></i><i></i><span>Notes</span></div><div id="notesTxt"></div></div>
+ <div class="win" id="wCal" style="left:1230px;top:200px;width:560px;height:560px"><div class="bar"><i></i><i></i><i></i><span>Calendar · Friday</span></div>
+   <div style="position:relative">${['5 PM', '6 PM', '7 PM', '8 PM', '9 PM', '10 PM'].map((h, i) => `<div class="hr" style="top:${22 + i * 84}px">${h}</div><div class="hl" style="top:${30 + i * 84}px"></div>`).join('')}
+   <div id="calEvt" style="top:${30 + 2.5 * 84}px;height:${1.5 * 84 - 6}px">Dinner with Sam · Lucia’s</div></div></div>
+ <div id="fWords"><div id="fSmall">works in</div><div id="fSwap"><div class="big">Safari</div><div class="big">Calendar</div><div class="big">Notes</div><div class="big">any app</div></div></div>
+ <div class="tag glass mono" id="tg1" style="left:470px;top:128px">hands_act · click “Reserve”</div>
+ <div class="tag glass mono" id="tg2" style="left:1400px;top:780px">hands_act · type “Dinner with Sam”</div>
+ <div class="tag glass mono" id="tg3" style="left:300px;top:955px">hands_act · type</div>`);
+const fClaude = agent(F, 'claude', 2.4, 'Clicking Reserve'), fCodex = agent(F, 'codex', 2.4, 'Adding the event'), fGem = agent(F, 'gemini', 2.4, 'Typing in Notes');
+const fRings = { c: ring(F, AG.claude.c), x: ring(F, AG.codex.c) };
+const RV = { x: 110 + 620 - 62, y: 170 + 40 + 84 * 1 + 42 };   // Lucia's Reserve
+const SLOT = { x: 1230 + 170, y: 200 + 40 + 30 + 2.5 * 84 + 30 };
+const fTr = {
+  c: track({ x: 520, y: 330 }, [{ at: 4.95, x: RV.x, y: RV.y, dur: 0.32 }]),
+  x: track({ x: 1240, y: 290 }, [{ at: 5.15, x: SLOT.x, y: SLOT.y, dur: 0.4 }]),
+  g: track({ x: 450, y: 760 }, [{ at: 5.7, x: 470, y: 800, dur: 0.3 }]),
+};
+const NOTE = 'Friday 7:30 at Lucia’s ✓\nCalendar invite sent to Sam';
+const swaps = document.querySelectorAll('#fSwap div');
+gsap.set(swaps, { opacity: 0 });
+[5.0, 5.5, 6.0, 6.5].forEach((at, i) => {
+  tl.fromTo(swaps[i], { opacity: 0, y: 70, filter: 'blur(26px)', scale: 1.12 }, { opacity: 1, y: 0, filter: 'blur(0px)', scale: 1, duration: 0.3, immediateRender: false }, at);
+  if (i < 3) tl.to(swaps[i], { opacity: 0, y: -60, filter: 'blur(22px)', duration: 0.14, ease: 'power2.in' }, at + 0.42);
+});
+enter('#fSmall', 4.98, { dur: 0.4 });
+enter(['#tg1', '#tg2', '#tg3'], 5.25, { stagger: 0.35, dur: 0.35, from: 1.15, blur: 16 });
+
+// ============ G: the mark pops, then grows into orange ============
+const gMark = mark($('Gcam'), 300);
+gMark.style.left = '810px'; gMark.style.top = '390px';
+enter(gMark, 7.0, { from: 1.45, blur: 40, dur: 0.4 });
+tl.fromTo('#Gfill', { clipPath: 'circle(0px at 50% 50%)' }, { clipPath: 'circle(1200px at 50% 50%)', duration: 0.32, ease: 'power3.in', immediateRender: false }, 7.42);
+
+// ============ H: pill marquee ============
+const ROWS = [
+  ['o:⌘⌥', 'c:↗', 's:click', 'o:in the background', 'c:↓', 'o:⌘⌥', 's:type'],
+  ['c:→', 's:scroll', 'o:on any desktop', 'c:↑', 's:menus', 'o:⌘⌥', 'c:↘'],
+  ['o:covered windows', 'c:↗', 's:draw', 'o:⌘⌥', 's:drag', 'c:←', 'o:its own cursor'],
+  ['s:asks first', 'c:↓', 'o:several agents', 's:click', 'c:→', 'o:⌘⌥', 's:type'],
+  ['c:↑', 'o:your cursor stays', 's:scroll', 'c:↗', 'o:open source', 's:menus', 'c:→'],
+  ['s:draw', 'o:⌘⌥', 'c:↘', 's:click', 'o:in the background', 'c:↑', 's:type'],
+];
+ROWS.forEach((r, i) => {
+  const html = r.map(p => { const [k, v] = p.split(':'); return `<div class="pill ${k}">${v}</div>`; }).join('');
+  $('rows').insertAdjacentHTML('beforeend', `<div class="row"><div class="strip" id="st${i}">${html}${html}${html}</div></div>`);
+});
+
+// ============ I: cards on orange ============
+const I = $('Icam');
+I.insertAdjacentHTML('beforeend', `
+ <div class="card mono" id="term" style="left:150px;top:120px;width:640px">
+   <div class="dim">› claude</div><div>Book Lucia’s for Friday, for 2</div>
+   <div><b>hands_look</b> <span class="dim">Safari</span></div><div><b>hands_act</b> <span class="dim">type “Alex Rivera”</span></div><div><b>hands_act</b> <span class="dim">click Guests · type “2”</span></div></div>
+ <div class="card" id="ask" style="left:1170px;top:130px;width:600px">
+   <div style="display:flex;align-items:center;gap:12px;font-size:20px;font-weight:600;color:#8a867f"><img src="marks/Claude.png" style="width:30px;height:30px;border-radius:8px">Claude</div>
+   <div style="font-size:30px;font-weight:600;letter-spacing:-0.02em;margin:12px 0 18px">Book Lucia’s, Friday 7:30?<br>I’ll wait for you.</div>
+   <span class="btn" style="background:#efedea;color:#1b1a18">Not now</span> <span class="btn" style="background:#D97757;color:#fff;margin-left:8px">Book it</span></div>
+ <div class="card" id="draw" style="left:230px;top:690px;width:540px;height:250px">
+   <div style="font-size:20px;font-weight:600;color:#8a867f">“Where do I change the time zone?”</div>
+   <div style="position:absolute;left:250px;top:130px;padding:12px 20px;border-radius:12px;background:#f1efec;font-size:22px;font-weight:600">Time zone ⌄</div>
+   <svg style="position:absolute;left:0;top:0;overflow:visible" width="540" height="250"><path id="dRing" fill="none" stroke="#5B6CF0" stroke-width="5" stroke-linecap="round"/><path id="dArrow" fill="none" stroke="#5B6CF0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+ <div class="card" id="evt" style="left:1210px;top:700px;width:520px">
+   <div style="font-size:20px;font-weight:600;color:#8a867f">Friday</div>
+   <div style="display:flex;gap:16px;margin-top:12px;align-items:stretch"><div style="font-size:18px;color:#9a968f;padding-top:6px">7:30 PM</div>
+   <div style="flex:1;border-radius:12px;background:#5B6CF0;color:#fff;padding:14px 16px;font-size:24px;font-weight:600">Dinner with Sam · Lucia’s</div></div></div>
+ <div class="ctr big" id="iHead">Claude Code and Codex<br>can use it too.</div>`);
+(() => {
+  const cx = 330, cy = 157, rx = 120, ry = 40, sweep = Math.PI * 2 + 0.5; let d = '';
+  for (let i = 0; i <= 64; i++) { const a = -2.3 + sweep * i / 64, w = 1 + 0.04 * Math.sin(a * 3); d += (i ? 'L' : 'M') + (cx + rx * w * Math.cos(a)).toFixed(1) + ' ' + (cy + ry * w * Math.sin(a)).toFixed(1); }
+  $('dRing').setAttribute('d', d);
+  $('dArrow').setAttribute('d', 'M110 225 Q130 170 205 172 M188 158 L207 172 L190 188');
+  for (const p of [$('dRing'), $('dArrow')]) { const L = p.getTotalLength() + 2; p.style.strokeDasharray = L; p.style.strokeDashoffset = L; }
+})();
+enter(['#term', '#ask', '#draw', '#evt'], 8.55, { stagger: 0.09, dur: 0.5, from: 1.25, blur: 34, y: 40 });
+enter('#iHead', 8.85, { from: 1.35, blur: 40, dur: 0.5 });
+tl.to('#dRing', { strokeDashoffset: 0, duration: 0.45, ease: 'power2.inOut' }, 9.05).to('#dArrow', { strokeDashoffset: 0, duration: 0.3, ease: 'power2.inOut' }, 9.45);
+
+// ============ J/K: marks chain into the Hands mark, then the lockup ============
+const J = $('Jcam');
+const CHAIN = ['claude', 'codex', 'gemini', 'antigravity', 'cursor'].map((k, i) => {
+  const d = document.createElement('div'); d.className = 'abs';
+  d.style.cssText = `width:150px;height:150px;border-radius:50%;background:#fff;box-shadow:0 18px 40px rgba(0,0,0,.16),0 0 0 5px ${AG[k].c}`;
+  d.innerHTML = `<img src="marks/${AG[k].m}.png" style="position:absolute;left:25px;top:25px;width:100px;height:100px;border-radius:24px">`;
+  J.appendChild(d); return d;
+});
+const jMark = mark(J, 220);
+J.insertAdjacentHTML('beforeend', `<div class="abs big" id="kWord">${[...'Hands'].map(c => `<span>${c}</span>`).join('')}</div>
+  <div class="abs" id="kSub">AI agents get their own cursor on your Mac.</div>
+  <div class="abs" id="kUrl">Open source for macOS · <b>github.com/danhdox/hands</b></div>`);
+gsap.set(['#kWord', '#kSub', '#kUrl'], { opacity: 0 });
+tl.fromTo('#kWord span', { yPercent: 110, opacity: 0 }, { yPercent: 0, opacity: 1, duration: 0.55, stagger: 0.045, immediateRender: false }, 11.05)
+  .set('#kWord', { opacity: 1 }, 11.05);
+enter('#kSub', 11.45, { from: 1.08, blur: 18, dur: 0.6, y: 16 });
+enter('#kUrl', 11.75, { from: 1.08, blur: 14, dur: 0.6, y: 12 });
+tl.set({}, {}, 14);
+
+// ---------- grain (fixed seed, two frames alternating)
+const grainFrames = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = 960; c.height = 540; const g = c.getContext('2d'); const im = g.createImageData(960, 540);
+  for (let i = 0; i < im.data.length; i += 4) { const v = 128 + (rnd() - 0.5) * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; } g.putImageData(im, 0, 0); return c; });
+
+// ---------- render(t): everything from t alone
+function render(t) {
+  t = Math.max(0, t);
+  tl.seek(t, false);
+  for (const [id, [a, b]] of Object.entries(SCENES)) $(id).style.visibility = t >= a && t < b ? 'visible' : 'hidden';
+  $('grain').getContext('2d').drawImage(grainFrames[Math.floor(t * 30) % 2], 0, 0);
+
+  // A: constant push on the word; two arrowheads sweep across in front, then the click
+  if (t < 1.62) {
+    $('Acam').style.transform = `scale(${0.95 + 0.085 * t}) translateX(${-10 * t}px)`;
+    const sw = [
+      { p0: [-700, 1250], p1: [2500, -350], at: -0.35, dur: 1.15, s: 52, r0: -30, r1: 40 },
+      { p0: [2600, 1300], p1: [-650, -420], at: 0.3, dur: 0.95, s: 40, r0: 160, r1: 95 },
+    ];
+    sw.forEach((w, i) => {
+      const u = clamp((t - w.at) / w.dur), e = u * u * (3 - 2 * u);
+      aSweeps[i].setAttribute('d', u <= 0 || u >= 1 ? '' : arrowAt(lerp(w.p0[0], w.p1[0], e), lerp(w.p0[1], w.p1[1], e), w.s, lerp(w.r0, w.r1, e)));
+    });
+    const p = aTrack(t); place(aAgent, p, t); aAgent.style.opacity = 1;
+    ringAt(aRing, CLICK_A.x, CLICK_A.y, CLICK_A.at, t);
+  }
+  // A -> B: the next scene opens inside a growing arrowhead from the click
+  const wipe = (id, c, at, dur, rot) => {
+    const u = clamp((t - at) / dur);
+    $(id).style.clipPath = u >= 1 ? 'none' : `path('${arrowAt(c.x + 70 * u, c.y + 70 * u, 0.6 + 640 * Math.pow(u, 2.6), lerp(-25, 10, u))}')`;
+  };
+  wipe('B', CLICK_A, 1.18, 0.42);
+
+  // B
+  if (t >= 1.3 && t < 2.5) {
+    $('Bcam').style.transform = `scale(${1 + 0.03 * (t - 1.3)}) translateX(${-14 * (t - 1.3)}px)`;
+    $('bReel').innerHTML = TOOLS.map((s, i) => `<div>${reel(s, 1.62 + i * 0.12, t, 70)}</div>`).join('');
+    $('bKeys').innerHTML = ['⌘⌥  hold', '⌃⌥␣ type', '      MCP'].map((s, i) => `<div>${reel(s, 1.75 + i * 0.1, t, 50)}</div>`).join('');
+  }
+
+  // C: ⌘⌥ slams in white on orange (2.5), yellow steps (3.0), keys spread on white (3.3+), agents work (3.5–5)
+  if (t >= 2.5 && t < 5.12) {
+    const slam = eo((t - 2.5) / 0.22);
+    const spread = eo((t - 3.02) / 0.3);
+    const keySize = lerp(560, 330, spread), gap = lerp(330, 820, spread);
+    const kScale = lerp(1.35, 1, slam) * (1 + 0.09 * (t - 2.5));
+    const kBlur = (1 - slam) * 36 + Math.abs(spread * (1 - spread)) * 20;
+    const col = t < 3.0 ? '#fff' : ORANGE;
+    for (const [el, dx] of [[kC, -gap / 2], [kO, gap / 2]]) {
+      el.style.fontSize = keySize + 'px'; el.style.color = col;
+      el.style.left = (960 + dx) + 'px';
+      el.style.transform = `translate(-50%, -54%) scale(${kScale}) rotate(${lerp(-3, 0, spread)}deg)`;
+      el.style.filter = `blur(${kBlur.toFixed(1)}px)`;
+    }
+    // yellow blocks step in at 3.0 (2 frames apart), white rises underneath, blocks clear by 3.45
+    $('ybs').querySelectorAll('.yb').forEach((b, i) => {
+      const inU = clamp((t - 3.0 - i * 0.033) / 0.1), outU = clamp((t - 3.3 - i * 0.025) / 0.12);
+      b.style.opacity = inU * (1 - outU);
+      b.style.transform = `translateY(${(1 - inU) * (i % 2 ? 120 : -120) + outU * (i % 2 ? -160 : 160)}px)`;
+    });
+    $('Cwhite').style.opacity = t >= 3.3 ? 1 : 0;
+    $('Ccam').style.transform = `scale(${1 + 0.05 * Math.max(0, t - 3.3)}) rotate(${-1.2 * Math.max(0, t - 3.3)}deg)`;
+    // agents: badges and cards, rings on their clicks; your arrow never moves
+    const ePush = 1 + 0.05 * Math.max(0, t - 3.4);
+    E.style.transform = `scale(${ePush})`;
+    E.style.visibility = t >= 3.4 ? 'visible' : 'hidden';
+    you.style.transform = `translate(${YOU.x}px, ${YOU.y}px)`;
+    you.style.opacity = clamp((t - 3.55) / 0.15);
+    eAgents.forEach(a => {
+      const p = a.tr(t); place(a.el, p, t);
+      a.cardEl.style.opacity = clamp((t - a.moves[0].at - 0.25) / 0.15);
+      ringAt(a.rg, a.end.x, a.end.y, a.click, t);
+    });
+  }
+  // E -> F: the sky opens inside an arrowhead from Claude's click
+  wipe('F', CLICK_E, 4.8, 0.32);
+
+  // F: windows over a sky, slow push in; agents work in each window as its name lands
+  if (t >= 4.8 && t < 7.0) {
+    const k = t - 4.8;
+    $('sky').style.transform = `translate(${-18 * k}px, ${-6 * k}px) scale(${1 + 0.02 * k})`;
+    F.style.transform = `scale(${1 + 0.035 * k + (t > 6.5 ? 0.12 * eo((t - 6.5) / 0.5) : 0)})`;
+    const wobble = (id, rx, ry, depth) => { $(id).style.transform = `rotateY(${ry + Math.sin(t * 0.9) * 1.2}deg) rotateX(${rx}deg) translateZ(${depth}px)`; };
+    wobble('wSaf', 4, 10, -40); wobble('wCal', 4, -10, -60); wobble('wNotes', 4, 8, 30);
+    // windows spread outward on "any app"
+    const out = t > 6.5 ? eo((t - 6.5) / 0.45) : 0;
+    $('wSaf').style.translate = `${-140 * out}px ${-60 * out}px`; $('wCal').style.translate = `${150 * out}px ${-40 * out}px`; $('wNotes').style.translate = `${-160 * out}px ${80 * out}px`;
+    const pc = fTr.c(t), px = fTr.x(t), pg = fTr.g(t);
+    place(fClaude, { x: pc.x - 140 * out, y: pc.y - 60 * out, lean: pc.lean }, t);
+    place(fCodex, { x: px.x + 150 * out, y: px.y - 40 * out, lean: px.lean }, t);
+    place(fGem, { x: pg.x - 160 * out, y: pg.y + 80 * out, lean: pg.lean }, t);
+    fGem.style.opacity = clamp((t - 5.55) / 0.15);
+    fClaude.querySelector('.acard').textContent = t < 5.3 ? 'Clicking Reserve' : 'Booking Lucia’s';
+    ringAt(fRings.c, RV.x - 140 * out, RV.y - 60 * out, 5.3, t);
+    ringAt(fRings.x, SLOT.x + 150 * out, SLOT.y - 40 * out, 5.58, t);
+    $('calEvt').style.opacity = clamp((t - 5.62) / 0.12);
+    const n = Math.max(0, Math.floor((t - 6.0) * 26));
+    $('notesTxt').textContent = NOTE.slice(0, n);
+    $('fWords').style.transform = `translate(-50%, -50%) scale(${1 + 0.02 * k})`;
+  }
+  // G: mark drifts
+  if (t >= 7.0 && t < 7.75) $('Gcam').style.transform = `scale(${1 + 0.22 * (t - 7.0)}) rotate(${-4 + 10 * (t - 7.0)}deg)`;
+
+  // H: pill rows scroll in alternate directions, the grid tilted; rows lift away at the end
+  if (t >= 7.5 && t < 8.62) {
+    const k = t - 7.5;
+    $('rows').style.transform = `rotate(-7deg) scale(${1.02 + 0.03 * k})`;
+    ROWS.forEach((_, i) => {
+      const dir = i % 2 ? 1 : -1, w = $(`st${i}`).scrollWidth / 3;
+      const x = ((dir * 420 * k + i * 211) % w + w) % w;
+      const lift = eo((t - 8.3 - (5 - i) * 0.025) / 0.25);
+      $(`st${i}`).style.transform = `translate(${-x}px, ${-1400 * lift}px)`;
+      $(`st${i}`).style.filter = lift > 0.02 && lift < 0.98 ? `blur(${(lift * (1 - lift) * 60).toFixed(1)}px)` : 'none';
+    });
+  }
+  // I: cards drift apart slowly
+  if (t >= 8.45 && t < 10.0) {
+    const k = t - 8.45;
+    I.style.transform = `scale(${1 + 0.035 * k})`;
+    $('term').style.translate = `${-12 * k}px ${-8 * k}px`; $('ask').style.translate = `${12 * k}px ${-8 * k}px`;
+    $('draw').style.translate = `${-12 * k}px ${8 * k}px`; $('evt').style.translate = `${12 * k}px ${8 * k}px`;
+  }
+  // J: marks swoop along an arc, one after another, into the Hands mark; then K: the lockup
+  if (t >= 10.0) {
+    const LOCK = { x: 960 - 330, y: 452 };          // mark centre in the lockup
+    const settle = eo((t - 10.95) / 0.5);
+    const mc = { x: lerp(960, LOCK.x, settle), y: lerp(540, LOCK.y, settle) };
+    const ms = lerp(1, 0.8, settle) * (t < 10.62 ? 0.3 + 0.7 * eo((t - 10.05) / 0.5) : 1) * (1 + 0.12 * Math.max(0, 1 - Math.abs(t - 10.75) / 0.12));
+    jMark.style.transform = `translate(${mc.x - 110}px, ${mc.y - 110}px) scale(${ms})`;
+    jMark.style.opacity = clamp((t - 10.02) / 0.1);
+    CHAIN.forEach((d, i) => {
+      const u = clamp((t - 9.98 - i * 0.08) / 0.7), e = u * u * (3 - 2 * u);
+      const a = lerp(-3.4, 0, e), R = lerp(620, 0, e);
+      const x = 960 + R * Math.cos(a) * 1.4, y = 540 + R * Math.sin(a) * 0.9;
+      d.style.transform = `translate(${x - 75}px, ${y - 75}px) scale(${lerp(1, 0.25, e * e)})`;
+      d.style.opacity = u > 0 && u < 0.97 ? 1 : 0;
+      d.style.filter = u > 0.1 && u < 0.9 ? `blur(${(Math.sin(u * Math.PI) * 6).toFixed(1)}px)` : 'none';
+    });
+    // lockup text, measured so the whole group is centred
+    const kw = $('kWord'), ks = $('kSub'), ku = $('kUrl');
+    const gw = 0.8 * 220 + 44 + kw.offsetWidth, gx = 960 - gw / 2;
+    kw.style.transform = `translate(${gx + 0.8 * 220 + 44}px, ${LOCK.y - kw.offsetHeight / 2 - 6}px)`;
+    ks.style.left = (960 - ks.offsetWidth / 2) + 'px'; ks.style.top = '612px';
+    ku.style.left = (960 - ku.offsetWidth / 2) + 'px'; ku.style.top = '690px';
+    // the mark ends at the left of the wordmark
+    if (settle > 0) { const fx = gx + 0.8 * 110; jMark.style.transform = `translate(${lerp(960, fx, settle) - 110}px, ${mc.y - 110}px) scale(${ms})`; }
+    J.style.transform = `scale(${1 + 0.035 * Math.max(0, t - 10.0)})`;
+  }
+}
+window.render = render;
+await document.fonts.ready;
+await Promise.all([...document.images].map(i => i.decode().catch(() => {})));
+window.ready = true;
+</script>
+</body>
+</html>

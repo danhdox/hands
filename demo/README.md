@@ -19,6 +19,16 @@ python3 sound.py score.wav
 ffmpeg -i hands-film.mp4 -i score.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest hands-film-sound.mp4
 ```
 
+## `film2.html`: the 14-second launch cut
+
+A fast brand cut at 120 bpm, built on the same pointer shape and motion model: arrowhead mask wipes, ⌘⌥ slam over yellow step blocks, agents working around the keys while your arrow stays put, windows over a sky with a word swap, a pill marquee of real actions, Claude Code cards, and the agents' marks chaining into the Hands mark. `SUB=6` renders six samples across a 180° shutter per frame for motion blur.
+
+```bash
+SUB=6 node render.js . film2.html hands-launch.mp4 14 1920 1080 30
+python3 sound2.py score2.wav
+ffmpeg -i hands-launch.mp4 -i score2.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest hands-launch-sound.mp4
+```
+
 ## `demo.html`: the first 31-second film
 
 `demo.html` is the whole 31-second film. Its motion is one paused [GSAP](https://gsap.com) timeline: `window.render(t)` seeks it to `t`, then paints the few things that are pure functions of time (typing, the waveform, the calculator display). GSAP's own clock is switched off and nothing is random, so any frame can be rendered on its own and always comes out the same.

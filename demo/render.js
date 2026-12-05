@@ -37,13 +37,17 @@ const srv = http.createServer((q, r) => {
     for (const t of snaps) { await p.evaluate(async t => { await window.render(+t) }, t); await p.screenshot({ path: path.join(process.env.SNAPDIR || '.', `snap_${t}.png`) }) }
   } else {
     const fd = fs.mkdtempSync(path.join(process.env.FRAMEDIR || '/tmp', 'fr-'));
-    const N = Math.round(+secs * fps);
+    // SUB=n renders n samples across a 180-degree shutter per frame and averages them (motion blur).
+    const N = Math.round(+secs * fps), SUB = +(process.env.SUB || 1);
     for (let i = 0; i < N; i++) {
-      await p.evaluate(async t => { await window.render(t) }, i / fps);
-      await p.screenshot({ path: `${fd}/f${String(i).padStart(5, '0')}.png` });
+      for (let k = 0; k < SUB; k++) {
+        await p.evaluate(async t => { await window.render(t) }, i / fps + (SUB > 1 ? (k - (SUB - 1) / 2) * 0.5 / fps / SUB : 0));
+        await p.screenshot({ path: `${fd}/f${String(i * SUB + k).padStart(6, '0')}.png` });
+      }
       if (i % 90 === 0) console.log('frame', i, '/', N);
     }
-    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', `${fd}/f%05d.png`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'slow', '-movflags', '+faststart', out]);
+    const vf = SUB > 1 ? [`tmix=frames=${SUB}`, `select='eq(mod(n,${SUB}),${SUB - 1})'`, `setpts=N/(${fps}*TB)`].join(',') : 'null';
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps * SUB), '-i', `${fd}/f%06d.png`, '-vf', vf, '-r', String(fps), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'slow', '-movflags', '+faststart', out]);
     fs.rmSync(fd, { recursive: true });
   }
   await b.close(); srv.close();
