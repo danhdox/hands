@@ -65,8 +65,11 @@ struct AgentIdentity {
 
     /// Lifts the symbol out of an app icon: estimates the tile's background colour, keeps what differs
     /// from it, and paints that shape in `color`. Returns nil when the icon has no clear mark.
+    /// Pixels a badge mark is extracted at: plenty for an 18 pt badge; the demo film asks for more.
+    nonisolated(unsafe) static var markSide = 96
+
     static func extractMark(from icon: NSImage, color: NSColor) -> NSImage? {
-        let side = 96
+        let side = markSide
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                          bytesPerRow: 0, bitsPerPixel: 0) else { return nil }

@@ -1,4 +1,18 @@
-# Demo film
+# Demo films
+
+## `film.html`: the 31-second launch film
+
+It uses the shipped pointer: the same rounded outline and corner radii as `PointerShape`, and the same badge and card placement. It also uses the app's motion model: a slight arc, Fitts-style timing, minimum-jerk easing and a small lean. Agent badges are the real marks Hands draws, exported from the app:
+
+```bash
+~/Applications/Hands.app/Contents/MacOS/Hands --marks marks --clear --size 512
+node render.js . film.html hands-film.mp4 31 1920 1080 30
+node render.js . film.html --snap 31 1920 1080 30 0 9.3 13.2 18.2 24.8 29.5   # stills to check
+```
+
+Beats: hero, into the Mac, ask (⌘⌥), two agents (Claude in Safari, Codex in Calendar), show me (ring and arrow), Claude Code through MCP (asks before booking), and the end card. Pointer paths and card text are pure functions of time. Everything else is one paused GSAP timeline.
+
+## `demo.html`: the first 31-second film
 
 `demo.html` is the whole 31-second film. Its motion is one paused [GSAP](https://gsap.com) timeline: `window.render(t)` seeks it to `t`, then paints the few things that are pure functions of time (typing, the waveform, the calculator display). GSAP's own clock is switched off and nothing is random, so any frame can be rendered on its own and always comes out the same.
 

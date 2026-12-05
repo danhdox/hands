@@ -23,14 +23,16 @@ func runOverlayThenExit(_ marks: [ResolvedMark], seconds: TimeInterval = 6) {
 }
 
 if let dir = argValue("--marks") {
-    // Developer: write each known agent's badge mark to <dir>/<name>.png, on white, for checking.
+    // Developer: write each known agent's badge mark to <dir>/<name>.png, on white for checking (--clear: transparent, --size N: pixels).
+    if let n = argValue("--size").flatMap(Int.init), n > 96 { AgentIdentity.markSide = n }
     MainActor.assumeIsolated {
         for client in ["claude-code", "codex-mcp-client", "antigravity", "gemini-cli", "grok", "muse", "cursor"] {
             let id = AgentIdentity.resolve(client: client, hostApp: nil)
-            let img = NSImage(size: NSSize(width: 96, height: 96))
+            let n = CGFloat(argValue("--size").flatMap(Double.init) ?? 96)
+            let img = NSImage(size: NSSize(width: n, height: n))
             img.lockFocus()
-            NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 96, height: 96).fill()
-            id.mark.draw(in: NSRect(x: 16, y: 16, width: 64, height: 64))
+            if !args.contains("--clear") { NSColor.white.setFill(); NSRect(x: 0, y: 0, width: n, height: n).fill() }
+            id.mark.draw(in: NSRect(x: n / 6, y: n / 6, width: n * 2 / 3, height: n * 2 / 3))
             img.unlockFocus()
             if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(id.name).png"))
