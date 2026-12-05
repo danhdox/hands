@@ -12,6 +12,13 @@ node render.js . film.html --snap 31 1920 1080 30 0 9.3 13.2 18.2 24.8 29.5   # 
 
 Beats: hero, into the Mac, ask (⌘⌥), two agents (Claude in Safari, Codex in Calendar), show me (ring and arrow), Claude Code through MCP (asks before booking), and the end card. Pointer paths and card text are pure functions of time. Everything else is one paused GSAP timeline.
 
+Sound: `sound.py` synthesizes the score from the same timings, in plain Python with no dependencies, and comes out the same on every run. It has clicks, keys and scroll ticks placed where they happen on screen, panned to each agent's window. It also has whooshes on camera moves, bubble pops, chimes, the pen and a quiet pad that resolves on the end card. It comes out at about -17.5 LUFS with a -1.8 dBFS peak.
+
+```bash
+python3 sound.py score.wav
+ffmpeg -i hands-film.mp4 -i score.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest hands-film-sound.mp4
+```
+
 ## `demo.html`: the first 31-second film
 
 `demo.html` is the whole 31-second film. Its motion is one paused [GSAP](https://gsap.com) timeline: `window.render(t)` seeks it to `t`, then paints the few things that are pure functions of time (typing, the waveform, the calculator display). GSAP's own clock is switched off and nothing is random, so any frame can be rendered on its own and always comes out the same.
