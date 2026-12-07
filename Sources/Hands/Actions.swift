@@ -45,10 +45,16 @@ enum ActionRunner {
         let prevMouse = CGEvent(source: nil)?.location
         let prevApp = NSWorkspace.shared.frontmostApplication
         var activated = false
-        if needsFocus, let app = NSRunningApplication(processIdentifier: ctx.pid), !app.isActive {
+        if needsFocus, let app = NSRunningApplication(processIdentifier: ctx.pid) {
             let wasOffScreen = ctx.windowID.flatMap { Windows.find($0)?.onScreen } == false
-            app.activate()
-            activated = true
+            if let wid = ctx.windowID, let axWin = AXSnapshot.axWindow(pid: ctx.pid, windowID: wid) {
+                AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+                AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+            }
+            if !app.isActive {
+                app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                activated = true
+            }
             if wasOffScreen, let wid = ctx.windowID {
                 // Wait for macOS Space-switch animation to finish before posting HID events.
                 for _ in 0..<25 {
@@ -57,7 +63,7 @@ enum ActionRunner {
                 }
                 usleep(120_000)
             } else {
-                usleep(140_000)
+                usleep(160_000)
             }
         }
         let hid = CGEventSource(stateID: .hidSystemState)
@@ -77,7 +83,7 @@ enum ActionRunner {
         }
         if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
             usleep(20_000)
-            prevApp.activate()
+            prevApp.activate(options: .activateIgnoringOtherApps)
         }
     }
 
