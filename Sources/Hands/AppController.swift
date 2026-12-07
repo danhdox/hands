@@ -26,6 +26,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hudOwner: Int?                     // agent whose words are in the bubble
     private lazy var toolHost = ToolHost(hud: hud, speaker: speaker)   // Claude using Hands as a tool
     private var controlServer: ControlServer?
+    private var fileBridge: FileBridge?
 
     // MARK: Lifecycle
 
@@ -42,6 +43,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let host = toolHost
         controlServer = ControlServer { request in await host.handle(request) }
         controlServer?.start()
+        fileBridge = FileBridge { request in await host.handle(request) }
+        fileBridge?.start()
         panel.onSubmit = { [weak self] text in self?.route(text) }
         panel.onStop = { [weak self] agent in self?.stop(agent) }
 

@@ -64,6 +64,10 @@ if let dir = argValue("--marks") {
     exit(0)
 } else if args.contains("--mcp") {
     MCPBridge.run()
+} else if args.count > 1 && (args[1] == "--cli" || CLIBridge.subcommands.contains(args[1])) {
+    CLIBridge.run(Array(args.dropFirst()))
+} else if args.count == 1 && URL(fileURLWithPath: args[0]).lastPathComponent == "hands" {
+    CLIBridge.run(["help"])
 } else if args.contains("--capture-test") {
     NSApplication.shared.setActivationPolicy(.accessory)
     Task { @MainActor in

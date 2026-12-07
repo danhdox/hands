@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 // Hands as a tool for Claude.
@@ -199,7 +200,7 @@ final class ToolHost {
         if let w, w.onScreen {
             // Show the agent reading this window: its pointer goes there and a light sweeps across it.
             seats[current]?.hide?.cancel()
-            cursor.move(to: CGPoint(x: w.frame.minX + min(140, w.frame.width / 3), y: w.frame.minY + min(70, w.frame.height / 4)))
+            cursor.move(to: CGPoint(x: w.frame.midX, y: w.frame.minY + min(70, w.frame.height / 4)))
             cursor.say("Looking at \(w.app)")
             ActionFX.shared.scan(w.frame, color: color)
         } else if let w {
@@ -230,8 +231,11 @@ final class ToolHost {
            NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier?.hasPrefix("com.apple.Safari") == true {
             t += "Safari doesn't share a web page's contents while its window is on another desktop, so the page can't be clicked, typed into or scrolled from here. Ask the user to move this window to their current desktop (it can stay behind their other windows), or use a Chrome-based browser window.\n"
         }
-        let image = (try? Data(contentsOf: look.shot.url))?.base64EncodedString() ?? ""
-        return ["text": t, "image": image]
+        var result: [String: Any] = ["text": t, "image_path": look.shot.url.path]
+        if args["include_image"] as? Bool != false {
+            result["image"] = (try? Data(contentsOf: look.shot.url))?.base64EncodedString() ?? ""
+        }
+        return result
     }
 
     private func act(_ args: [String: Any]) async throws -> [String: Any] {
@@ -400,13 +404,38 @@ enum MCPBridge {
     private static let hostApp: String? = ancestorApp()
 
     /// The nearest app bundle among this process's ancestors, skipping terminals (whose icon says nothing).
-    private static func ancestorApp() -> String? {
+    static func ancestorApp() -> String? {
         let terminals: Set<String> = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
                                       "net.kovidgoyal.kitty", "com.github.wez.wezterm", "io.alacritty"]
+        func outerApp(from path: String) -> String? {
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+            for (i, part) in parts.enumerated() where part.hasSuffix(".app") {
+                return parts[0...i].joined(separator: "/")
+            }
+            return nil
+        }
         var pid = getppid()
-        for _ in 0..<16 where pid > 1 {
+        for _ in 0..<24 where pid > 1 {
             if let app = NSRunningApplication(processIdentifier: pid), let url = app.bundleURL, url.pathExtension == "app" {
-                return terminals.contains(app.bundleIdentifier ?? "") ? nil : url.path
+                if terminals.contains(app.bundleIdentifier ?? "") { return nil }
+                return outerApp(from: url.path) ?? url.path
+            }
+            var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+            let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
+            if len > 0 {
+                let path = String(cString: pathBuf)
+                if let app = outerApp(from: path) {
+                    let bid = Bundle(path: app)?.bundleIdentifier ?? ""
+                    if !terminals.contains(bid) { return app }
+                    return nil
+                }
+                let lower = path.lowercased()
+                if lower.contains("grokbot") || lower.contains("grok-bot") || lower.contains("grok bot") {
+                    return "/Applications/Grok Bot.app"
+                }
+                if lower.contains("com.meta.endo") || lower.contains("/muse/") {
+                    return "/Applications/Muse.app"
+                }
             }
             var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
             var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
@@ -464,6 +493,17 @@ enum MCPBridge {
         FileHandle.standardOutput.write(data)
     }
 
+    /// Resolves the Hands.app bundle even when invoked via a CLI symlink such as /opt/homebrew/bin/hands.
+    static var appBundlePath: String {
+        let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        var cur = exe.deletingLastPathComponent()
+        for _ in 0..<4 {
+            if cur.pathExtension == "app" { return cur.path }
+            cur = cur.deletingLastPathComponent()
+        }
+        return "\(NSHomeDirectory())/Applications/Hands.app"
+    }
+
     /// Sends one request to Hands.app, opening the app in the background if it isn't running.
     static func call(_ request: [String: Any]) -> [String: Any] {
         for attempt in 0..<40 {
@@ -471,7 +511,7 @@ enum MCPBridge {
             if attempt == 0 {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                p.arguments = ["-g", Bundle.main.bundlePath]
+                p.arguments = ["-g", appBundlePath]
                 try? p.run()
             }
             usleep(250_000)
@@ -498,5 +538,359 @@ enum MCPBridge {
             if response.last == 0x0A { break }
         }
         return (try? JSONSerialization.jsonObject(with: response)) as? [String: Any] ?? ["error": "Hands sent an unreadable reply."]
+    }
+}
+
+// MARK: - File bridge (`~/.hands/bridge/`), for file-only agents without shell or MCP (e.g. Muse)
+
+/// Watches `~/.hands/bridge/inbox/*.json` (owner-only, 0o700), runs each request through `ToolHost`,
+/// and writes the JSON reply atomically to `~/.hands/bridge/outbox/<same-name>.json`.
+final class FileBridge: @unchecked Sendable {
+    static var rootDir: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".hands/bridge", isDirectory: true) }
+    static var inboxDir: URL { rootDir.appendingPathComponent("inbox", isDirectory: true) }
+    static var outboxDir: URL { rootDir.appendingPathComponent("outbox", isDirectory: true) }
+    static var shotsDir: URL { rootDir.appendingPathComponent("shots", isDirectory: true) }
+
+    private let handler: @MainActor ([String: Any]) async -> [String: Any]
+    private let queue = DispatchQueue(label: "hands.filebridge", qos: .userInitiated)
+    private var dirFD: Int32 = -1
+    private var fsSource: DispatchSourceFileSystemObject?
+    private var timer: DispatchSourceTimer?
+    private var inFlight: Set<String> = []
+
+    init(handler: @escaping @MainActor ([String: Any]) async -> [String: Any]) {
+        self.handler = handler
+    }
+
+    func start() {
+        let fm = FileManager.default
+        let attrs: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        for dir in [Self.rootDir.deletingLastPathComponent(), Self.rootDir, Self.inboxDir, Self.outboxDir, Self.shotsDir] {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: attrs)
+            chmod(dir.path, 0o700)
+        }
+        let readme = """
+        Hands File Bridge (for agents with file access but no shell or MCP, e.g. Muse).
+        Write a JSON request to inbox/<id>.json, then read the reply from outbox/<id>.json.
+        Screenshots from `look` are copied into shots/<id>.jpg and returned in `image_path`.
+
+        Example inbox/001.json:
+          {"tool":"windows","agent":"muse"}
+          {"tool":"look","args":{"app":"Finder"},"agent":"muse"}
+          {"tool":"act","args":{"app":"Finder","actions":[{"type":"click","element":5}]},"agent":"muse"}
+        """
+        try? readme.write(to: Self.rootDir.appendingPathComponent("README.txt"), atomically: true, encoding: .utf8)
+
+        dirFD = open(Self.inboxDir.path, O_EVTONLY)
+        if dirFD >= 0 {
+            let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: dirFD, eventMask: [.write, .rename], queue: queue)
+            src.setEventHandler { [weak self] in self?.scan() }
+            src.setCancelHandler { [fd = dirFD] in close(fd) }
+            src.resume()
+            fsSource = src
+        }
+
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        t.setEventHandler { [weak self] in self?.scan() }
+        t.resume()
+        timer = t
+        queue.async { [weak self] in self?.scan() }
+    }
+
+    private func scan() {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: Self.inboxDir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let ready = entries
+            .filter { url in
+                let name = url.lastPathComponent
+                return !name.hasPrefix(".") && name.hasSuffix(".json") && !inFlight.contains(name)
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for url in ready {
+            let name = url.lastPathComponent
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
+            // Wait until the writer has finished writing valid JSON.
+            guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+            inFlight.insert(name)
+            try? fm.removeItem(at: url)
+            process(name: name, raw: raw)
+        }
+    }
+
+    private func process(name: String, raw: [String: Any]) {
+        var req = raw
+        if let tool = req["tool"] as? String {
+            req["tool"] = tool.replacingOccurrences(of: "hands_", with: "")
+        }
+        var args = req["args"] as? [String: Any] ?? [:]
+        if (req["tool"] as? String) == "look", args["include_image"] == nil {
+            args["include_image"] = false
+        }
+        if (req["tool"] as? String) == "act", let single = args["actions"] as? [String: Any] {
+            args["actions"] = [single]
+        }
+        req["args"] = args
+
+        if let agentStr = req["agent"] as? String, !agentStr.isEmpty {
+            req["agent"] = ["client": agentStr, "session": "file-\(agentStr.lowercased())"]
+        } else if var agentObj = req["agent"] as? [String: Any] {
+            if agentObj["session"] == nil {
+                let c = (agentObj["client"] as? String ?? "default").lowercased()
+                agentObj["session"] = "file-\(c)"
+            }
+            req["agent"] = agentObj
+        } else {
+            req["agent"] = ["session": "file-default"]
+        }
+
+        let handler = self.handler
+        let stem = (name as NSString).deletingPathExtension
+        Task {
+            var res = await handler(req)
+            if let srcPath = res["image_path"] as? String, !srcPath.isEmpty {
+                let dst = Self.shotsDir.appendingPathComponent("\(stem).jpg")
+                try? FileManager.default.removeItem(at: dst)
+                if (try? FileManager.default.copyItem(at: URL(fileURLWithPath: srcPath), to: dst)) != nil {
+                    res["image_path"] = dst.path
+                    Self.prune(Self.shotsDir, keep: 20)
+                }
+            }
+            self.writeReply(name: name, response: res)
+            self.queue.async { self.inFlight.remove(name) }
+        }
+    }
+
+    private func writeReply(name: String, response: [String: Any]) {
+        let outURL = Self.outboxDir.appendingPathComponent(name)
+        let tmpURL = Self.outboxDir.appendingPathComponent(".\(name).tmp")
+        let data = (try? JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys])) ?? Data("{}".utf8)
+        do {
+            try data.write(to: tmpURL, options: .atomic)
+            _ = try FileManager.default.replaceItemAt(outURL, withItemAt: tmpURL)
+            chmod(outURL.path, 0o600)
+            Self.prune(Self.outboxDir, keep: 50)
+        } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
+        }
+    }
+
+    private static func prune(_ dir: URL, keep: Int) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let visible = files.filter { !$0.lastPathComponent.hasPrefix(".") }
+        guard visible.count > keep else { return }
+        let sorted = visible.sorted {
+            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return a < b
+        }
+        for f in sorted.dropLast(keep) { try? fm.removeItem(at: f) }
+    }
+}
+
+// MARK: - CLI (`hands <command> ...`), for Muse, Grok Bot, scripts and any model/agent without MCP
+
+enum CLIBridge {
+    static let subcommands: Set<String> = [
+        "windows", "look", "act", "open-app", "open_app", "draw", "say", "ping", "help", "--help", "-h",
+    ]
+
+    static let usage = """
+    Hands — background Mac control for any agent or model.
+    Uses the running Hands.app (auto-started in background) without moving the user's mouse or focus.
+
+    Usage:
+      hands windows
+      hands look [--window <id> | --app <name>] [--out <path>]
+      hands act  [--window <id> | --app <name>] [--actions <json> | <json>]
+      hands open-app <name>
+      hands draw [--window <id> | --app <name>] [--marks <json> | <json>] [--say <text>] [--seconds <n>]
+      hands say  <text> [--speak]
+      hands ping
+
+    Global flags (optional):
+      --agent <name>      Badge identity (e.g. muse, grok, chatgpt, claude, codex, gemini). Auto-detected when omitted.
+      --session <id>      Reuse one pointer across calls (defaults to a stable session per agent).
+      --json              Output JSON (text, image_path, error).
+
+    Examples:
+      hands windows
+      hands look --app Finder
+      hands act --app Finder '[{"type":"click","element":3}]'
+      hands act --window 1234 '{"type":"menu","text":"File > New Finder Window"}'
+      hands open-app "iPhone Mirroring"
+      hands say "Done!"
+
+    Action types: click, double_click, right_click, drag, type, set_value, key, menu, scroll, open_app, use_window, wait.
+    Safety: never approve macOS permission prompts, type passwords/secrets, or buy/pay/move money;
+    confirm with the user before sending, deleting, submitting, or changing settings.
+    """
+
+    static func run(_ rawArgs: [String]) -> Never {
+        var args = rawArgs
+        if args.first == "--cli" { args.removeFirst() }
+        guard let cmd = args.first else {
+            print(usage)
+            exit(0)
+        }
+        if cmd == "help" || cmd == "--help" || cmd == "-h" {
+            print(usage)
+            exit(0)
+        }
+        let rest = Array(args.dropFirst())
+        let parsed = parseFlags(rest)
+        let asJSON = parsed.flags.contains("json")
+        let clientName = parsed.values["agent"] ?? ProcessInfo.processInfo.environment["HANDS_AGENT"]
+        let hostApp = MCPBridge.ancestorApp()
+        let defaultSession = "cli-" + (clientName ?? hostApp.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "shell").lowercased()
+        let session = parsed.values["session"] ?? ProcessInfo.processInfo.environment["HANDS_SESSION"] ?? defaultSession
+
+        var agent: [String: Any] = ["session": session]
+        if let clientName, !clientName.isEmpty { agent["client"] = clientName }
+        if let hostApp { agent["host"] = hostApp }
+
+        let tool: String
+        var toolArgs: [String: Any] = [:]
+        if let wid = parsed.values["window"].flatMap(Int.init) ?? parsed.values["window-id"].flatMap(Int.init) ?? parsed.values["window_id"].flatMap(Int.init) {
+            toolArgs["window_id"] = wid
+        }
+        if let app = parsed.values["app"] { toolArgs["app"] = app }
+
+        switch cmd {
+        case "windows":
+            tool = "windows"
+        case "ping":
+            tool = "ping"
+        case "look":
+            tool = "look"
+            toolArgs["include_image"] = false
+        case "open-app", "open_app":
+            tool = "open_app"
+            let name = parsed.values["name"] ?? parsed.positional.joined(separator: " ")
+            guard !name.isEmpty else { fail("Usage: hands open-app <name>", asJSON: asJSON) }
+            toolArgs["name"] = name
+        case "say":
+            tool = "say"
+            let text = parsed.values["text"] ?? parsed.positional.joined(separator: " ")
+            guard !text.isEmpty else { fail("Usage: hands say <text> [--speak]", asJSON: asJSON) }
+            toolArgs["text"] = text
+            if parsed.flags.contains("speak") { toolArgs["speak"] = true }
+        case "act":
+            tool = "act"
+            let rawJSON = parsed.values["actions"] ?? parsed.positional.first ?? readStdinIfPiped()
+            guard let rawJSON, !rawJSON.isEmpty else {
+                fail("Usage: hands act [--window <id> | --app <name>] '<actions-json>'", asJSON: asJSON)
+            }
+            guard let actions = decodeArrayOrSingle(rawJSON) else {
+                fail("Invalid actions JSON. Expected a JSON array (or single action object).", asJSON: asJSON)
+            }
+            toolArgs["actions"] = actions
+        case "draw":
+            tool = "draw"
+            let rawJSON = parsed.values["marks"] ?? parsed.positional.first ?? readStdinIfPiped()
+            guard let rawJSON, !rawJSON.isEmpty else {
+                fail("Usage: hands draw [--window <id> | --app <name>] '<marks-json>' [--say <text>] [--seconds <n>]", asJSON: asJSON)
+            }
+            guard let marks = decodeArrayOrSingle(rawJSON) else {
+                fail("Invalid marks JSON. Expected a JSON array (or single mark object).", asJSON: asJSON)
+            }
+            toolArgs["marks"] = marks
+            if let say = parsed.values["say"] { toolArgs["say"] = say }
+            if let sec = parsed.values["seconds"].flatMap(Double.init) { toolArgs["seconds"] = sec }
+        default:
+            fail("Unknown command '\(cmd)'. Run 'hands --help' for usage.", asJSON: asJSON)
+        }
+
+        var res = MCPBridge.call(["tool": tool, "args": toolArgs, "agent": agent])
+
+        if tool == "look", let outPath = parsed.values["out"], let srcPath = res["image_path"] as? String {
+            let dst = URL(fileURLWithPath: (outPath as NSString).expandingTildeInPath)
+            do {
+                try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if FileManager.default.fileExists(atPath: dst.path) { try FileManager.default.removeItem(at: dst) }
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: srcPath), to: dst)
+                res["image_path"] = dst.path
+            } catch {
+                fail("Captured screenshot at \(srcPath) but couldn't copy to \(outPath): \(error.localizedDescription)", asJSON: asJSON)
+            }
+        }
+
+        if asJSON {
+            if let data = try? JSONSerialization.data(withJSONObject: res, options: [.sortedKeys]),
+               let str = String(data: data, encoding: .utf8) {
+                print(str)
+            }
+            exit(res["error"] == nil ? 0 : 1)
+        }
+
+        if let err = res["error"] as? String {
+            FileHandle.standardError.write(Data("Error: \(err)\n".utf8))
+            exit(1)
+        }
+        if let path = res["image_path"] as? String, !path.isEmpty {
+            print("Screenshot: \(path)")
+        }
+        if let text = res["text"] as? String {
+            print(text, terminator: text.hasSuffix("\n") ? "" : "\n")
+        }
+        exit(0)
+    }
+
+    private struct ParsedFlags {
+        var values: [String: String] = [:]
+        var flags: Set<String> = []
+        var positional: [String] = []
+    }
+
+    private static let boolFlags: Set<String> = ["json", "speak"]
+
+    private static func parseFlags(_ args: [String]) -> ParsedFlags {
+        var out = ParsedFlags()
+        var i = 0
+        while i < args.count {
+            let a = args[i]
+            if a.hasPrefix("--") {
+                let key = String(a.dropFirst(2))
+                if let eq = key.firstIndex(of: "=") {
+                    out.values[String(key[..<eq])] = String(key[key.index(after: eq)...])
+                } else if boolFlags.contains(key) {
+                    out.flags.insert(key)
+                } else if i + 1 < args.count {
+                    out.values[key] = args[i + 1]
+                    i += 1
+                } else {
+                    out.flags.insert(key)
+                }
+            } else {
+                out.positional.append(a)
+            }
+            i += 1
+        }
+        return out
+    }
+
+    private static func decodeArrayOrSingle(_ raw: String) -> [[String: Any]]? {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        if let arr = obj as? [[String: Any]] { return arr }
+        if let single = obj as? [String: Any] { return [single] }
+        return nil
+    }
+
+    private static func readStdinIfPiped() -> String? {
+        guard isatty(STDIN_FILENO) == 0 else { return nil }
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func fail(_ message: String, asJSON: Bool) -> Never {
+        if asJSON, let data = try? JSONSerialization.data(withJSONObject: ["error": message]),
+           let str = String(data: data, encoding: .utf8) {
+            print(str)
+        } else {
+            FileHandle.standardError.write(Data("Error: \(message)\n".utf8))
+        }
+        exit(1)
     }
 }

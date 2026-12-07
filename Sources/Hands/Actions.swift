@@ -33,6 +33,44 @@ struct ActionContext {
 enum ActionRunner {
     private static let source = CGEventSource(stateID: .privateState)
 
+    /// iPhone Mirroring (`com.apple.ScreenContinuity`) ignores background `postToPid` events and
+    /// only forwards HID-tap events when its window is active and the cursor is over it.
+    static func isContinuity(_ pid: pid_t) -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.ScreenContinuity"
+    }
+
+    /// Runs HID-tap events for iPhone Mirroring, warping the pointer onto the target and restoring
+    /// the user's cursor (and frontmost app when activation was needed) immediately afterwards.
+    private static func withContinuityHID(at point: CGPoint? = nil, needsFocus: Bool = false, ctx: ActionContext, _ body: (CGEventSource?) -> Void) {
+        let prevMouse = CGEvent(source: nil)?.location
+        let prevApp = NSWorkspace.shared.frontmostApplication
+        var activated = false
+        if needsFocus, let app = NSRunningApplication(processIdentifier: ctx.pid), !app.isActive {
+            app.activate()
+            activated = true
+            usleep(140_000)
+        }
+        let hid = CGEventSource(stateID: .hidSystemState)
+        if let point {
+            CGWarpMouseCursorPosition(point)
+            CGAssociateMouseAndMouseCursorPosition(1)
+            if let mv = CGEvent(mouseEventSource: hid, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+                mv.post(tap: .cghidEventTap)
+            }
+            usleep(45_000)
+        }
+        body(hid)
+        if let prevMouse {
+            usleep(25_000)
+            CGWarpMouseCursorPosition(prevMouse)
+            CGAssociateMouseAndMouseCursorPosition(1)
+        }
+        if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
+            usleep(20_000)
+            prevApp.activate()
+        }
+    }
+
     /// Where on screen an action lands, in global CoreGraphics points (top-left origin), if it has a target.
     static func target(of action: Action, in ctx: ActionContext) -> CGPoint? {
         if let id = action.element, let item = ctx.items.first(where: { $0.id == id }) {
@@ -106,7 +144,11 @@ enum ActionRunner {
                 return try runMenuItem(hit, ctx: ctx) + " (\(combo))"
             }
             // With an element, the key goes to that field; otherwise to whatever has focus in the agent's window.
-            try withKeyboard(ctx, focusing: item?.element) { try pressKeys(combo, pid: ctx.pid) }
+            if isContinuity(ctx.pid) {
+                try pressKeys(combo, pid: ctx.pid)
+            } else {
+                try withKeyboard(ctx, focusing: item?.element) { try pressKeys(combo, pid: ctx.pid) }
+            }
             return "pressed \(combo)"
         case "menu":
             let path = action.text ?? ""
@@ -247,11 +289,15 @@ enum ActionRunner {
         }
     }
 
-    /// True when `frame` is the agent's window (or the agent has no specific window).
+    /// True when `frame` is the agent's window, or a sheet/popover/dialog attached inside it
+    /// (such as Finder's Go to Folder, Save, or Share sheet).
     static func inTargetWindow(_ frame: CGRect?, _ ctx: ActionContext) -> Bool {
         guard let id = ctx.windowID else { return true }
         guard let frame, let w = Windows.find(id) else { return false }
-        return AXSnapshot.sameFrame(frame, w.frame)
+        if AXSnapshot.sameFrame(frame, w.frame) { return true }
+        let inter = frame.intersection(w.frame)
+        let area = frame.width * frame.height
+        return area > 0 && (inter.width * inter.height) / area >= 0.5
     }
 
     static func isSecure(_ el: AXUIElement) -> Bool {
@@ -263,6 +309,24 @@ enum ActionRunner {
     /// Types into a field without taking keyboard focus from the user: inserts through
     /// accessibility when the field allows it, else sends keystrokes to that app only.
     static func typeText(_ text: String, into element: AXUIElement?, at point: CGPoint?, ctx: ActionContext) throws {
+        if isContinuity(ctx.pid) {
+            if let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(200_000) }
+            withContinuityHID(needsFocus: true, ctx: ctx) { hid in
+                let utf16 = Array(text.utf16)
+                var index = 0
+                while index < utf16.count {
+                    let chunk = Array(utf16[index..<min(index + 16, utf16.count)])
+                    for keyDown in [true, false] {
+                        let e = CGEvent(keyboardEventSource: hid, virtualKey: 0, keyDown: keyDown)
+                        chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+                        e?.post(tap: .cghidEventTap)
+                    }
+                    usleep(16_000)
+                    index += 16
+                }
+            }
+            return
+        }
         if element == nil, let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(150_000) }
         var target = element
         if target == nil {
@@ -389,6 +453,18 @@ enum ActionRunner {
             }
         }
         guard let keyCode else { throw HandsError.message("I don't know the key \(combo).") }
+        if isContinuity(pid) {
+            let dummyCtx = ActionContext(pid: pid, windowID: nil, shot: Shot(url: URL(fileURLWithPath: "/dev/null"), pixelSize: .zero, bounds: .zero), items: [])
+            withContinuityHID(needsFocus: true, ctx: dummyCtx) { hid in
+                for keyDown in [true, false] {
+                    let e = CGEvent(keyboardEventSource: hid, virtualKey: keyCode, keyDown: keyDown)
+                    e?.flags = flags
+                    e?.post(tap: .cghidEventTap)
+                    usleep(35_000)
+                }
+            }
+            return
+        }
         for keyDown in [true, false] {
             let e = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown)
             e?.flags = flags
@@ -422,6 +498,19 @@ enum ActionRunner {
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
         let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
         let button: CGMouseButton = right ? .right : .left
+        if isContinuity(ctx.pid) {
+            withContinuityHID(at: point, ctx: ctx) { hid in
+                for clickNumber in 1...max(1, count) {
+                    for type in [down, up] {
+                        guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { continue }
+                        e.setIntegerValueField(.mouseEventClickState, value: Int64(clickNumber))
+                        e.post(tap: .cghidEventTap)
+                        usleep(type == down ? 55_000 : 75_000)
+                    }
+                }
+            }
+            return
+        }
         hover(point, ctx: ctx)
         for clickNumber in 1...max(1, count) {
             for type in [down, up] {
@@ -528,6 +617,30 @@ enum ActionRunner {
         let vertical = dy != 0
         let amount = vertical ? dy : dx
         let dir = vertical ? (dy > 0 ? "down" : "up") : (dx > 0 ? "right" : "left")
+        if isContinuity(ctx.pid) {
+            let watch = await Watch.start(ctx)
+            withContinuityHID(at: p, ctx: ctx) { hid in
+                let rows = min(60, Int(abs(dy).rounded()))
+                let cols = min(60, Int(abs(dx).rounded()))
+                let count = max(1, max(rows, cols))
+                for i in 0..<count {
+                    let v: Int32 = i < rows ? (dy > 0 ? -6 : 6) : 0
+                    let h: Int32 = i < cols ? (dx > 0 ? -6 : 6) : 0
+                    guard v != 0 || h != 0,
+                          let e = CGEvent(scrollWheelEvent2Source: hid, units: .line, wheelCount: 2, wheel1: v, wheel2: h, wheel3: 0) else { continue }
+                    e.location = p
+                    e.post(tap: .cghidEventTap)
+                    usleep(22_000)
+                }
+            }
+            try await Task.sleep(nanoseconds: 350_000_000)
+            if await watch.changed(near: p, radius: 160, anywhere: true) {
+                NSLog("Hands scroll: continuity-line")
+                return "scrolled \(dir)"
+            }
+            let end = vertical ? (dy > 0 ? "bottom" : "top") : "edge"
+            throw HandsError.message("Nothing scrolled on iPhone Mirroring. It may already be at the \(end), or the spot isn't scrollable.")
+        }
         let area = scrollArea(at: p, ctx: ctx)
         let bar = area.flatMap { AXSnapshot.element($0, vertical ? "AXVerticalScrollBar" : "AXHorizontalScrollBar") }
         let barStart = bar.flatMap { AXSnapshot.number($0, kAXValueAttribute as String) }
@@ -757,6 +870,27 @@ enum ActionRunner {
     /// Press, move in small steps, release: sent to the app alone, so the real pointer stays put.
     /// Apps that only accept drags from the real mouse may ignore it.
     static func postDrag(from a: CGPoint, to b: CGPoint, ctx: ActionContext) {
+        if isContinuity(ctx.pid) {
+            withContinuityHID(at: a, ctx: ctx) { hid in
+                func post(_ type: CGEventType, _ p: CGPoint) {
+                    CGWarpMouseCursorPosition(p)
+                    guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return }
+                    e.setIntegerValueField(.mouseEventClickState, value: 1)
+                    e.post(tap: .cghidEventTap)
+                }
+                post(.leftMouseDown, a)
+                usleep(60_000)
+                let steps = 18
+                for i in 1...steps {
+                    let k = CGFloat(i) / CGFloat(steps)
+                    post(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k))
+                    usleep(14_000)
+                }
+                usleep(40_000)
+                post(.leftMouseUp, b)
+            }
+            return
+        }
         func post(_ type: CGEventType, _ p: CGPoint) {
             guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return }
             e.setIntegerValueField(.mouseEventClickState, value: 1)

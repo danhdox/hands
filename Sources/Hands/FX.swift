@@ -214,10 +214,16 @@ enum ActionFeedback {
         if let error { cursor.say("Couldn't: \(error)") }
     }
 
-    /// Where to show an action with no point of its own (a key press, a menu): the window's top-left area.
+    /// Where to show an action with no point of its own (a key press, typing into focused field, a menu):
+    /// prefers the focused element/sheet inside the target window, else the window's upper-center.
     static func windowAnchor(_ ctx: ActionContext) -> CGPoint? {
+        if let focused = AXSnapshot.focusedElement(pid: ctx.pid),
+           let f = AXSnapshot.windowFrameOf(focused), f.width > 4, f.height > 4,
+           ActionRunner.inTargetWindow(f, ctx) {
+            return CGPoint(x: f.midX, y: f.midY)
+        }
         guard let id = ctx.windowID, let w = Windows.find(id) else { return nil }
-        return CGPoint(x: w.frame.minX + min(160, w.frame.width / 3), y: w.frame.minY + min(90, w.frame.height / 4))
+        return CGPoint(x: w.frame.midX, y: w.frame.minY + min(90, w.frame.height / 4))
     }
 
     /// Words for what an action does, for the pointer's card.

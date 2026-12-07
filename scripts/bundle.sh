@@ -33,4 +33,10 @@ fi
 xattr -cr "$APP"
 codesign --force --options runtime --entitlements "$ROOT/Resources/Hands.entitlements" --sign "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
+# Install `hands` CLI symlink on PATH so any agent (Muse, Grok Bot, scripts, etc.) can call Hands.
+for BIN_TARGET in "$HOME/.local/bin" "/opt/homebrew/bin"; do
+  if [ -d "$BIN_TARGET" ] && [ -w "$BIN_TARGET" ]; then
+    ln -sf "$APP/Contents/MacOS/Hands" "$BIN_TARGET/hands"
+  fi
+done
 echo "Installed $APP"
