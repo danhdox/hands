@@ -177,7 +177,7 @@ enum ActionFeedback {
     static func before(_ a: Action, ctx: ActionContext, cursor: AgentCursor, color: NSColor, label: String) async throws -> CGPoint? {
         let visible = Windows.find(ctx.windowID ?? 0)?.onScreen ?? (ctx.windowID == nil)
         guard visible, let t = ActionRunner.target(of: a, in: ctx) ?? windowAnchor(ctx) else {
-            if cursor.isVisible { cursor.say(label + " · off screen") }
+            cursor.hide()
             return nil
         }
         cursor.move(to: t)

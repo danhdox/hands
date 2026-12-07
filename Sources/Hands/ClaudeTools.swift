@@ -102,6 +102,9 @@ final class ToolHost {
     /// One pointer per calling agent (each MCP connection), badged and coloured for that agent.
     private struct Seat { let cursor: AgentCursor; let identity: AgentIdentity; let color: NSColor; var hide: DispatchWorkItem? }
     private var seats: [String: Seat] = [:]
+    /// Remembers which window of each app a session is working in, so switching desktops
+    /// never causes an agent calling `app: "Finder"` to hijack the user's own Finder window.
+    private var pinnedWindows: [String: [String: CGWindowID]] = [:]
     private var current = "default"
     private let overlay = OverlayController()
     private let hud: Buddy
@@ -169,11 +172,27 @@ final class ToolHost {
         return t
     }
 
+    private func pin(_ w: WindowInfo) {
+        var map = pinnedWindows[current] ?? [:]
+        map[w.app.lowercased()] = w.id
+        pinnedWindows[current] = map
+    }
+
     private func window(for args: [String: Any]) -> WindowInfo? {
-        if let id = (args["window_id"] as? NSNumber)?.uint32Value, id != 0 { return Windows.find(id) }
+        if let id = (args["window_id"] as? NSNumber)?.uint32Value, id != 0 {
+            if let w = Windows.find(id) { pin(w); return w }
+            return nil
+        }
         if let app = args["app"] as? String {
+            let key = app.lowercased()
+            if let pinnedID = pinnedWindows[current]?[key], let pinned = Windows.find(pinnedID) {
+                return pinned
+            }
             let all = Windows.all().filter { $0.app.localizedCaseInsensitiveCompare(app) == .orderedSame }
-            return all.first { $0.onScreen } ?? all.first
+            if let chosen = all.first(where: { $0.onScreen }) ?? all.first {
+                pin(chosen)
+                return chosen
+            }
         }
         return nil
     }
@@ -203,8 +222,9 @@ final class ToolHost {
             cursor.move(to: CGPoint(x: w.frame.midX, y: w.frame.minY + min(70, w.frame.height / 4)))
             cursor.say("Looking at \(w.app)")
             ActionFX.shared.scan(w.frame, color: color)
-        } else if let w {
-            if cursor.isVisible { cursor.say("Looking at \(w.app) · other desktop") }
+        } else if w != nil {
+            seats[current]?.hide?.cancel()
+            cursor.hide()
         }
         let (id, look) = try await capture(w)
         scheduleCursorHide()

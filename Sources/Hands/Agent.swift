@@ -409,6 +409,9 @@ final class AgentCursor {
         badge = disc
         root.addSubview(disc)
         panel.contentView = root
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        }
     }
 
     /// Holding something (a drag): the pointer tightens slightly until let go.
