@@ -645,12 +645,54 @@ final class FileBridge: @unchecked Sendable {
         for url in ready {
             let name = url.lastPathComponent
             guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
-            // Wait until the writer has finished writing valid JSON.
-            guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+            let raw: [String: Any]
+            if let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                raw = parsed
+            } else if let repaired = Self.repairJSONNewlines(data),
+                      let parsed = (try? JSONSerialization.jsonObject(with: repaired)) as? [String: Any] {
+                raw = parsed
+            } else {
+                // Wait briefly in case the writer is mid-write; after 0.6s return an error instead of hanging.
+                let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+                if Date().timeIntervalSince(mtime) < 0.6 { continue }
+                try? fm.removeItem(at: url)
+                writeReply(name: name, response: ["error": "Invalid JSON in request file (escape newlines as \\n inside strings)."])
+                continue
+            }
             inFlight.insert(name)
             try? fm.removeItem(at: url)
             process(name: name, raw: raw)
         }
+    }
+
+    /// Escapes raw unescaped newlines/tabs inside JSON string literals (common when LLMs write multi-line captions).
+    private static func repairJSONNewlines(_ data: Data) -> Data? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var out = ""
+        out.reserveCapacity(text.count + 32)
+        var inString = false
+        var escaped = false
+        for ch in text {
+            if escaped {
+                out.append(ch)
+                escaped = false
+            } else if ch == "\\" && inString {
+                out.append(ch)
+                escaped = true
+            } else if ch == "\"" {
+                inString.toggle()
+                out.append(ch)
+            } else if inString && ch == "\n" {
+                out.append("\\n")
+            } else if inString && ch == "\r" {
+                out.append("\\r")
+            } else if inString && ch == "\t" {
+                out.append("\\t")
+            } else {
+                out.append(ch)
+            }
+        }
+        return out.data(using: .utf8)
     }
 
     private func process(name: String, raw: [String: Any]) {

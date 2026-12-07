@@ -619,7 +619,7 @@ enum ActionRunner {
         let dir = vertical ? (dy > 0 ? "down" : "up") : (dx > 0 ? "right" : "left")
         if isContinuity(ctx.pid) {
             let watch = await Watch.start(ctx)
-            withContinuityHID(at: p, ctx: ctx) { hid in
+            withContinuityHID(at: p, needsFocus: true, ctx: ctx) { hid in
                 let rows = min(60, Int(abs(dy).rounded()))
                 let cols = min(60, Int(abs(dx).rounded()))
                 let count = max(1, max(rows, cols))
@@ -871,7 +871,7 @@ enum ActionRunner {
     /// Apps that only accept drags from the real mouse may ignore it.
     static func postDrag(from a: CGPoint, to b: CGPoint, ctx: ActionContext) {
         if isContinuity(ctx.pid) {
-            withContinuityHID(at: a, ctx: ctx) { hid in
+            withContinuityHID(at: a, needsFocus: true, ctx: ctx) { hid in
                 func post(_ type: CGEventType, _ p: CGPoint) {
                     CGWarpMouseCursorPosition(p)
                     guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return }
