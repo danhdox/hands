@@ -46,9 +46,19 @@ enum ActionRunner {
         let prevApp = NSWorkspace.shared.frontmostApplication
         var activated = false
         if needsFocus, let app = NSRunningApplication(processIdentifier: ctx.pid), !app.isActive {
+            let wasOffScreen = ctx.windowID.flatMap { Windows.find($0)?.onScreen } == false
             app.activate()
             activated = true
-            usleep(140_000)
+            if wasOffScreen, let wid = ctx.windowID {
+                // Wait for macOS Space-switch animation to finish before posting HID events.
+                for _ in 0..<25 {
+                    usleep(30_000)
+                    if Windows.find(wid)?.onScreen == true { break }
+                }
+                usleep(120_000)
+            } else {
+                usleep(140_000)
+            }
         }
         let hid = CGEventSource(stateID: .hidSystemState)
         if let point {
