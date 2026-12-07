@@ -499,7 +499,7 @@ enum ActionRunner {
         let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
         let button: CGMouseButton = right ? .right : .left
         if isContinuity(ctx.pid) {
-            withContinuityHID(at: point, ctx: ctx) { hid in
+            withContinuityHID(at: point, needsFocus: true, ctx: ctx) { hid in
                 for clickNumber in 1...max(1, count) {
                     for type in [down, up] {
                         guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { continue }
@@ -936,7 +936,7 @@ enum ActionRunner {
     static func openApp(named name: String) async throws -> NSRunningApplication {
         let fm = FileManager.default
         let dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
-                    "\(NSHomeDirectory())/Applications", "/Applications/Utilities"]
+                    "/System/Library/CoreServices", "\(NSHomeDirectory())/Applications", "/Applications/Utilities"]
         for dir in dirs {
             let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).app")
             guard fm.fileExists(atPath: url.path) else { continue }

@@ -297,6 +297,21 @@ final class ToolHost {
             try await Task.sleep(nanoseconds: 250_000_000)
         }
         scheduleCursorHide()
+        if args["look_after"] as? Bool == true {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let targetWin = ctx.windowID.flatMap { Windows.find($0) }
+            if let (_, fresh) = try? await capture(targetWin) {
+                var text = notes.joined(separator: "\n") + "\n"
+                if !fresh.items.isEmpty {
+                    text += "Updated elements:\n"
+                    for e in fresh.items {
+                        let r = fresh.shot.rectToImage(e.frame)
+                        text += "\(e.id) \(e.role) \"\(e.title)\" [\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))]\n"
+                    }
+                }
+                return ["text": text, "image_path": fresh.shot.url.path]
+            }
+        }
         return ["text": notes.joined(separator: "\n") + "\nElement ids are now stale; call hands_look to check the result."]
     }
 
@@ -592,7 +607,7 @@ final class FileBridge: @unchecked Sendable {
         let readme = """
         Hands File Bridge (for agents with file access but no shell or MCP, e.g. Muse).
         Write a JSON request to inbox/<id>.json, then read the reply from outbox/<id>.json.
-        Screenshots from `look` are copied into shots/<id>.jpg and returned in `image_path`.
+        Screenshots from `look` AND `act` (automatic post-action capture) are copied into shots/<id>.jpg and returned in `image_path` — no separate `look` call needed after `act`!
 
         Example inbox/001.json:
           {"tool":"windows","agent":"muse"}
@@ -647,8 +662,13 @@ final class FileBridge: @unchecked Sendable {
         if (req["tool"] as? String) == "look", args["include_image"] == nil {
             args["include_image"] = false
         }
-        if (req["tool"] as? String) == "act", let single = args["actions"] as? [String: Any] {
-            args["actions"] = [single]
+        if (req["tool"] as? String) == "act" {
+            if let single = args["actions"] as? [String: Any] {
+                args["actions"] = [single]
+            }
+            if args["look_after"] == nil {
+                args["look_after"] = true
+            }
         }
         req["args"] = args
 

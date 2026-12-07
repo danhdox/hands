@@ -183,7 +183,16 @@ enum ScreenGrabber {
         config.showsCursor = cursor
         config.scalesToFit = true
         config.ignoreShadowsSingleWindow = true
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        var lastError: Error?
+        for attempt in 0..<3 {
+            do {
+                return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            } catch {
+                lastError = error
+                if attempt < 2 { try? await Task.sleep(nanoseconds: UInt64(180_000_000 * (attempt + 1))) }
+            }
+        }
+        throw lastError ?? HandsError.message("Screen capture failed.")
     }
 
     /// Writes the capture as JPEG. Each agent keeps only its latest few captures.
