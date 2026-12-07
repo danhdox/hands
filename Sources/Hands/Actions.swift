@@ -15,6 +15,7 @@ struct Action: Codable {
     var x2: Double?           // drag destination, screenshot pixels
     var y2: Double?
     var to: Int?              // drag destination element id (preferred over x2/y2)
+    var ms: Double?           // optional duration for wait, milliseconds (clamped 100...5000)
 }
 
 /// Where an agent is working: one app, one window, and what it last saw there.
@@ -39,8 +40,22 @@ enum ActionRunner {
         NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.ScreenContinuity"
     }
 
-    /// Runs HID-tap events for iPhone Mirroring, warping the pointer onto the target and restoring
-    /// the user's cursor (and frontmost app when activation was needed) immediately afterwards.
+    /// Activates an app reliably from a background `.accessory` process on macOS 14+
+    /// (where `activateIgnoringOtherApps` is a no-op) using `NSWorkspace.openApplication`.
+    private static func bringToFront(_ app: NSRunningApplication) {
+        if let url = app.bundleURL {
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            let sem = DispatchSemaphore(value: 0)
+            NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in sem.signal() }
+            _ = sem.wait(timeout: .now() + 0.6)
+        } else {
+            app.activate(options: .activateAllWindows)
+        }
+    }
+
+    /// Runs HID-tap events for iPhone Mirroring, raising it above covering windows, warping the pointer
+    /// onto the target, and restoring the user's cursor and previous frontmost app immediately afterwards.
     private static func withContinuityHID(at point: CGPoint? = nil, needsFocus: Bool = false, ctx: ActionContext, _ body: (CGEventSource?) -> Void) {
         let prevMouse = CGEvent(source: nil)?.location
         let prevApp = NSWorkspace.shared.frontmostApplication
@@ -52,7 +67,7 @@ enum ActionRunner {
                 AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
             }
             if !app.isActive {
-                app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                bringToFront(app)
                 activated = true
             }
             if wasOffScreen, let wid = ctx.windowID {
@@ -83,7 +98,7 @@ enum ActionRunner {
         }
         if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
             usleep(20_000)
-            prevApp.activate(options: .activateIgnoringOtherApps)
+            bringToFront(prevApp)
         }
     }
 
@@ -180,7 +195,8 @@ enum ActionRunner {
             let dy = action.dy ?? (dx == 0 ? 3 : 0)
             return try await scroll(dy: dy, dx: dx, at: point ?? CGPoint(x: ctx.shot.bounds.midX, y: ctx.shot.bounds.midY), ctx: ctx)
         case "wait":
-            try await Task.sleep(nanoseconds: 800_000_000)
+            let ms = max(100, min(5000, action.ms ?? 800))
+            try await Task.sleep(nanoseconds: UInt64(ms * 1_000_000))
             return "waited"
         default:
             throw HandsError.message("I don't know how to \(action.type).")

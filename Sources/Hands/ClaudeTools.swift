@@ -291,7 +291,12 @@ final class ToolHost {
                     ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: error.localizedDescription)
                     notes.append("FAILED \(action.type): \(error.localizedDescription)")
                     scheduleCursorHide()
-                    return ["text": notes.joined(separator: "\n") + "\nStopped at the failure. Call hands_look to see the window now."]
+                    let failText = notes.joined(separator: "\n") + "\nStopped at the failure."
+                    if args["look_after"] as? Bool == true,
+                       let (_, fresh) = try? await capture(ctx.windowID.flatMap { Windows.find($0) }) {
+                        return ["text": failText, "image_path": fresh.shot.url.path]
+                    }
+                    return ["text": failText + " Call hands_look to see the window now."]
                 }
             }
             try await Task.sleep(nanoseconds: 250_000_000)
