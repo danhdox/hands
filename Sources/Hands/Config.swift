@@ -35,16 +35,109 @@ struct ModelPreset {
 enum Config {
     private static let d = UserDefaults.standard
 
-    static let presets: [ModelPreset] = [
-        ModelPreset(backend: .claude, model: "sonnet", label: "Claude · Sonnet"),
-        ModelPreset(backend: .claude, model: "opus", label: "Claude · Opus"),
-        ModelPreset(backend: .claude, model: "haiku", label: "Claude · Haiku"),
-        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-high", label: "Antigravity · Gemini 4 Hydrogen (High)"),
-        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-medium", label: "Antigravity · Gemini 4 Hydrogen (Medium)"),
-        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-low", label: "Antigravity · Gemini 4 Hydrogen (Low)"),
-        ModelPreset(backend: .codex, model: "", label: "Codex · Default"),
-        ModelPreset(backend: .gemini, model: "", label: "Gemini · Default"),
+    static let claudePresets: [ModelPreset] = [
+        ModelPreset(backend: .claude, model: "sonnet", label: "Sonnet"),
+        ModelPreset(backend: .claude, model: "opus", label: "Opus"),
+        ModelPreset(backend: .claude, model: "haiku", label: "Haiku"),
     ]
+
+    static let fallbackAgyPresets: [ModelPreset] = [
+        ModelPreset(backend: .agy, model: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)"),
+        ModelPreset(backend: .agy, model: "gemini-4-neon-high", label: "Gemini 4 Neon (High)"),
+        ModelPreset(backend: .agy, model: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)"),
+        ModelPreset(backend: .agy, model: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)"),
+        ModelPreset(backend: .agy, model: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)"),
+        ModelPreset(backend: .agy, model: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)"),
+        ModelPreset(backend: .agy, model: "gemini-4-carbon-low", label: "Gemini 4 Carbon (Low)"),
+        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)"),
+        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)"),
+        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)"),
+        ModelPreset(backend: .agy, model: "gemini-4-hydrogen-low", label: "Gemini 4 Hydrogen (Low)"),
+    ]
+
+    nonisolated(unsafe) private static var cachedAgyPresets: [ModelPreset]?
+
+    /// Live Antigravity models fetched from `agy models` in the background (falls back to built-in list until ready).
+    static var agyPresets: [ModelPreset] {
+        cachedAgyPresets ?? fallbackAgyPresets
+    }
+
+    static func refreshAgyModels() {
+        guard let agy = executablePath(named: "agy") else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: agy)
+            p.arguments = ["models"]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            do {
+                try p.run()
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                guard p.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return }
+                var parsed: [ModelPreset] = []
+                for rawLine in text.split(separator: "\n") {
+                    // Strip carriage returns / spinner output before the real model line.
+                    let line = rawLine.split(separator: "\r").last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+                    guard !line.isEmpty, !line.hasPrefix("Fetching") else { continue }
+                    let parts = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+                    guard let slug = parts.first.map(String.init), !slug.isEmpty else { continue }
+                    let label = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : slug
+                    parsed.append(ModelPreset(backend: .agy, model: slug, label: label))
+                }
+                if !parsed.isEmpty { cachedAgyPresets = parsed }
+            } catch {}
+        }
+    }
+
+    /// Live Codex models read from `~/.codex/config.toml` and `~/.codex/models_cache.json`.
+    static var codexPresets: [ModelPreset] {
+        var out: [ModelPreset] = [ModelPreset(backend: .codex, model: "", label: "Default (from ~/.codex/config.toml)")]
+        var seen: Set<String> = [""]
+        let home = NSHomeDirectory()
+        // Include the configured default model explicitly if present in ~/.codex/config.toml.
+        if let toml = try? String(contentsOfFile: "\(home)/.codex/config.toml", encoding: .utf8) {
+            for line in toml.split(separator: "\n") {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                if t.hasPrefix("model"), let eq = t.firstIndex(of: "=") {
+                    let key = t[..<eq].trimmingCharacters(in: .whitespaces)
+                    if key == "model" {
+                        let slug = t[t.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+                        if !slug.isEmpty, seen.insert(slug).inserted {
+                            out.append(ModelPreset(backend: .codex, model: slug, label: slug))
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: "\(home)/.codex/models_cache.json")),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let models = obj["models"] as? [[String: Any]] {
+            for m in models {
+                let vis = m["visibility"] as? String ?? "list"
+                guard vis == "list", let slug = m["slug"] as? String, !slug.isEmpty, seen.insert(slug).inserted else { continue }
+                let label = (m["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? slug
+                out.append(ModelPreset(backend: .codex, model: slug, label: label))
+            }
+        }
+        return out
+    }
+
+    static let geminiPresets: [ModelPreset] = [
+        ModelPreset(backend: .gemini, model: "", label: "Default"),
+    ]
+
+    static func presets(for backend: AssistantBackend) -> [ModelPreset] {
+        switch backend {
+        case .claude: return claudePresets
+        case .agy: return agyPresets
+        case .codex: return codexPresets
+        case .gemini: return geminiPresets
+        case .customAPI: return []
+        }
+    }
 
     static var backend: AssistantBackend {
         get { AssistantBackend(rawValue: d.string(forKey: "backend") ?? "claude") ?? .claude }

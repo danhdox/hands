@@ -45,6 +45,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controlServer?.start()
         fileBridge = FileBridge { request in await host.handle(request) }
         fileBridge?.start()
+        Config.refreshAgyModels()
         panel.onSubmit = { [weak self] text in self?.route(text) }
         panel.onStop = { [weak self] agent in self?.stop(agent) }
 
@@ -125,20 +126,48 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let modelItem = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        var lastBackend: AssistantBackend?
-        for preset in Config.presets {
-            if let lastBackend, lastBackend != preset.backend { sub.addItem(.separator()) }
-            lastBackend = preset.backend
-            let title = Config.isBackendAvailable(preset.backend) ? preset.label : "\(preset.label) (not found)"
-            let mi = item(title, #selector(menuPreset(_:)))
-            mi.representedObject = preset
-            mi.state = (Config.backend == preset.backend && Config.model == preset.model) ? .on : .off
-            sub.addItem(mi)
+        for backend in [AssistantBackend.claude, .agy, .codex, .gemini] {
+            let available = Config.isBackendAvailable(backend)
+            let bTitle = available ? backend.displayName : "\(backend.displayName) (not found)"
+            let bItem = NSMenuItem(title: bTitle, action: nil, keyEquivalent: "")
+            bItem.state = Config.backend == backend ? .on : .off
+            let bSub = NSMenu()
+            let presets = Config.presets(for: backend)
+            var matched = false
+            for preset in presets {
+                let mi = item(preset.label, #selector(menuPreset(_:)))
+                mi.representedObject = preset
+                let active = (Config.backend == preset.backend && Config.model == preset.model)
+                if active { matched = true }
+                mi.state = active ? .on : .off
+                bSub.addItem(mi)
+            }
+            if Config.backend == backend && !matched && !Config.model.isEmpty {
+                let cur = item("\(Config.model) (custom)", #selector(menuCustomBackendModel(_:)))
+                cur.representedObject = backend.rawValue
+                cur.state = .on
+                bSub.addItem(cur)
+            }
+            bSub.addItem(.separator())
+            let customForBackend = item("Custom model ID…", #selector(menuCustomBackendModel(_:)))
+            customForBackend.representedObject = backend.rawValue
+            bSub.addItem(customForBackend)
+            if backend == .agy {
+                bSub.addItem(item("Refresh models", #selector(menuRefreshModels)))
+            }
+            bItem.submenu = bSub
+            sub.addItem(bItem)
         }
         sub.addItem(.separator())
-        let customTitle = Config.backend == .customAPI ? "Custom API · \(Config.customModel)…" : "Custom API (Ollama / OpenAI)…"
+        let grokActive = Config.backend == .customAPI && Config.customBaseURL.contains("api.x.ai")
+        let grokTitle = grokActive ? "Grok (xAI API) · \(Config.customModel)…" : "Grok (xAI API)…"
+        let grokItem = item(grokTitle, #selector(menuGrokAPI))
+        grokItem.state = grokActive ? .on : .off
+        sub.addItem(grokItem)
+        let customActive = Config.backend == .customAPI && !grokActive
+        let customTitle = customActive ? "Custom API · \(Config.customModel)…" : "Custom API (Ollama / OpenAI)…"
         let customItem = item(customTitle, #selector(menuCustomAPI))
-        customItem.state = Config.backend == .customAPI ? .on : .off
+        customItem.state = customActive ? .on : .off
         sub.addItem(customItem)
         modelItem.submenu = sub
         menu.addItem(modelItem)
@@ -165,6 +194,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Config.backend = p.backend
             Config.model = p.model
         }
+    }
+
+    @objc private func menuRefreshModels() {
+        Config.refreshAgyModels()
+    }
+
+    @objc private func menuCustomBackendModel(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let backend = AssistantBackend(rawValue: raw) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "\(backend.displayName) Model ID"
+        alert.informativeText = "Enter any model slug supported by the \(backend.displayName) CLI (e.g. gpt-6-astra, gemini-4-neon-high, sonnet)."
+        alert.addButton(withTitle: "Use Model")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: Config.backend == backend ? Config.model : "")
+        field.frame = NSRect(x: 0, y: 0, width: 320, height: 22)
+        alert.accessoryView = field
+        if alert.runModal() == .alertFirstButtonReturn {
+            Config.backend = backend
+            Config.model = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    @objc private func menuGrokAPI() {
+        if !Config.customBaseURL.contains("api.x.ai") {
+            Config.customBaseURL = "https://api.x.ai/v1/chat/completions"
+            if Config.customModel.isEmpty || Config.customModel == "llama3.2-vision" {
+                Config.customModel = "grok-4"
+            }
+        }
+        menuCustomAPI()
     }
 
     @objc private func menuCustomAPI() {
