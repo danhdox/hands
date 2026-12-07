@@ -41,17 +41,14 @@ enum ActionRunner {
     }
 
     /// Activates an app reliably from a background `.accessory` process on macOS 14+
-    /// (where `activateIgnoringOtherApps` is a no-op) using `NSWorkspace.openApplication`.
+    /// without blocking the main thread.
     private static func bringToFront(_ app: NSRunningApplication) {
         if let url = app.bundleURL {
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
-            let sem = DispatchSemaphore(value: 0)
-            NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in sem.signal() }
-            _ = sem.wait(timeout: .now() + 0.6)
-        } else {
-            app.activate(options: .activateAllWindows)
+            NSWorkspace.shared.openApplication(at: url, configuration: cfg, completionHandler: nil)
         }
+        app.activate(options: .activateAllWindows)
     }
 
     /// Runs HID-tap events for iPhone Mirroring, raising it above covering windows, warping the pointer
@@ -342,25 +339,39 @@ enum ActionRunner {
     /// accessibility when the field allows it, else sends keystrokes to that app only.
     static func typeText(_ text: String, into element: AXUIElement?, at point: CGPoint?, ctx: ActionContext) throws {
         if isContinuity(ctx.pid) {
-            if let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(250_000) }
-            // Paste via Universal Clipboard so long/multiline text and emojis never drop characters over Continuity.
-            let pb = NSPasteboard.general
-            let saved = pb.string(forType: .string)
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-            withContinuityHID(needsFocus: true, ctx: ctx) { hid in
-                usleep(120_000)
-                for keyDown in [true, false] {
-                    let e = CGEvent(keyboardEventSource: hid, virtualKey: 9, keyDown: keyDown) // 'v'
-                    e?.flags = .maskCommand
-                    e?.post(tap: .cghidEventTap)
-                    usleep(40_000)
+            // Click (if point given) and type inside ONE activation block so focus never ping-pongs.
+            withContinuityHID(at: point, needsFocus: true, ctx: ctx) { hid in
+                if let point {
+                    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                        guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { continue }
+                        e.setIntegerValueField(.mouseEventClickState, value: 1)
+                        e.post(tap: .cghidEventTap)
+                        usleep(type == .leftMouseDown ? 55_000 : 120_000)
+                    }
                 }
-                usleep(250_000)
-            }
-            if let saved {
-                pb.clearContents()
-                pb.setString(saved, forType: .string)
+                // Send line by line (real Return key for newlines) so iOS UITextView never drops characters after \n.
+                let lines = text.components(separatedBy: "\n")
+                for (li, line) in lines.enumerated() {
+                    if li > 0 {
+                        for keyDown in [true, false] {
+                            CGEvent(keyboardEventSource: hid, virtualKey: 36, keyDown: keyDown)?.post(tap: .cghidEventTap)
+                            usleep(25_000)
+                        }
+                        usleep(60_000)
+                    }
+                    let utf16 = Array(line.utf16)
+                    var index = 0
+                    while index < utf16.count {
+                        let chunk = Array(utf16[index..<min(index + 4, utf16.count)])
+                        for keyDown in [true, false] {
+                            let e = CGEvent(keyboardEventSource: hid, virtualKey: 0, keyDown: keyDown)
+                            chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+                            e?.post(tap: .cghidEventTap)
+                        }
+                        usleep(35_000)
+                        index += 4
+                    }
+                }
             }
             return
         }
@@ -493,11 +504,19 @@ enum ActionRunner {
         if isContinuity(pid) {
             let dummyCtx = ActionContext(pid: pid, windowID: nil, shot: Shot(url: URL(fileURLWithPath: "/dev/null"), pixelSize: .zero, bounds: .zero), items: [])
             withContinuityHID(needsFocus: true, ctx: dummyCtx) { hid in
+                if flags.contains(.maskCommand) {
+                    CGEvent(keyboardEventSource: hid, virtualKey: 55, keyDown: true)?.post(tap: .cghidEventTap)
+                    usleep(25_000)
+                }
                 for keyDown in [true, false] {
                     let e = CGEvent(keyboardEventSource: hid, virtualKey: keyCode, keyDown: keyDown)
                     e?.flags = flags
                     e?.post(tap: .cghidEventTap)
                     usleep(35_000)
+                }
+                if flags.contains(.maskCommand) {
+                    CGEvent(keyboardEventSource: hid, virtualKey: 55, keyDown: false)?.post(tap: .cghidEventTap)
+                    usleep(25_000)
                 }
             }
             return
