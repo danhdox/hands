@@ -169,17 +169,17 @@ enum ActionRunner {
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
             let combo = action.keys ?? ""
+            if isContinuity(ctx.pid) {
+                try pressKeys(combo, pid: ctx.pid)
+                return "pressed \(combo)"
+            }
             // A shortcut that belongs to a menu command (cmd+w, cmd+s…) is that command: run it the way
             // menu commands are run, since the key alone does nothing while the app is in the background.
             if item == nil, let hit = menuItem(forKeys: combo, pid: ctx.pid) {
                 return try runMenuItem(hit, ctx: ctx) + " (\(combo))"
             }
             // With an element, the key goes to that field; otherwise to whatever has focus in the agent's window.
-            if isContinuity(ctx.pid) {
-                try pressKeys(combo, pid: ctx.pid)
-            } else {
-                try withKeyboard(ctx, focusing: item?.element) { try pressKeys(combo, pid: ctx.pid) }
-            }
+            try withKeyboard(ctx, focusing: item?.element) { try pressKeys(combo, pid: ctx.pid) }
             return "pressed \(combo)"
         case "menu":
             let path = action.text ?? ""
@@ -342,20 +342,25 @@ enum ActionRunner {
     /// accessibility when the field allows it, else sends keystrokes to that app only.
     static func typeText(_ text: String, into element: AXUIElement?, at point: CGPoint?, ctx: ActionContext) throws {
         if isContinuity(ctx.pid) {
-            if let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(200_000) }
+            if let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(250_000) }
+            // Paste via Universal Clipboard so long/multiline text and emojis never drop characters over Continuity.
+            let pb = NSPasteboard.general
+            let saved = pb.string(forType: .string)
+            pb.clearContents()
+            pb.setString(text, forType: .string)
             withContinuityHID(needsFocus: true, ctx: ctx) { hid in
-                let utf16 = Array(text.utf16)
-                var index = 0
-                while index < utf16.count {
-                    let chunk = Array(utf16[index..<min(index + 16, utf16.count)])
-                    for keyDown in [true, false] {
-                        let e = CGEvent(keyboardEventSource: hid, virtualKey: 0, keyDown: keyDown)
-                        chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
-                        e?.post(tap: .cghidEventTap)
-                    }
-                    usleep(16_000)
-                    index += 16
+                usleep(120_000)
+                for keyDown in [true, false] {
+                    let e = CGEvent(keyboardEventSource: hid, virtualKey: 9, keyDown: keyDown) // 'v'
+                    e?.flags = .maskCommand
+                    e?.post(tap: .cghidEventTap)
+                    usleep(40_000)
                 }
+                usleep(250_000)
+            }
+            if let saved {
+                pb.clearContents()
+                pb.setString(saved, forType: .string)
             }
             return
         }
