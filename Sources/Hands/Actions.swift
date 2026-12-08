@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Vision
 
 /// One step Claude asked Hands to perform. Coordinates are screenshot pixels.
 struct Action: Codable {
@@ -16,6 +17,7 @@ struct Action: Codable {
     var y2: Double?
     var to: Int?              // drag destination element id (preferred over x2/y2)
     var ms: Double?           // optional duration for wait, milliseconds (clamped 100...5000)
+    var confirmed: Bool?      // set true only after explicit user confirmation for Share/Post/Send/Delete
 }
 
 /// Where an agent is working: one app, one window, and what it last saw there.
@@ -73,9 +75,9 @@ enum ActionRunner {
                     usleep(30_000)
                     if Windows.find(wid)?.onScreen == true { break }
                 }
-                usleep(120_000)
+                usleep(100_000)
             } else {
-                usleep(160_000)
+                usleep(85_000)
             }
         }
         let hid = CGEventSource(stateID: .hidSystemState)
@@ -85,16 +87,16 @@ enum ActionRunner {
             if let mv = CGEvent(mouseEventSource: hid, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
                 mv.post(tap: .cghidEventTap)
             }
-            usleep(45_000)
+            usleep(25_000)
         }
         body(hid)
         if let prevMouse {
-            usleep(25_000)
+            usleep(15_000)
             CGWarpMouseCursorPosition(prevMouse)
             CGAssociateMouseAndMouseCursorPosition(1)
         }
         if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
-            usleep(20_000)
+            usleep(15_000)
             bringToFront(prevApp)
         }
     }
@@ -124,7 +126,7 @@ enum ActionRunner {
         let name = item.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
         switch action.type {
         case "click":
-            return try await click(item: item, at: point, name: name, ctx: ctx)
+            return try await click(item: item, at: point, name: name, confirmed: action.confirmed == true, ctx: ctx)
         case "drag":
             guard let from = point, let to = dragTarget(of: action, in: ctx) else {
                 throw HandsError.message("A drag needs a start (element or x,y) and an end (to or x2,y2).")
@@ -355,9 +357,9 @@ enum ActionRunner {
                     if li > 0 {
                         for keyDown in [true, false] {
                             CGEvent(keyboardEventSource: hid, virtualKey: 36, keyDown: keyDown)?.post(tap: .cghidEventTap)
-                            usleep(25_000)
+                            usleep(20_000)
                         }
-                        usleep(60_000)
+                        usleep(45_000)
                     }
                     let utf16 = Array(line.utf16)
                     var index = 0
@@ -368,7 +370,7 @@ enum ActionRunner {
                             chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
                             e?.post(tap: .cghidEventTap)
                         }
-                        usleep(35_000)
+                        usleep(24_000)
                         index += 4
                     }
                 }
@@ -561,7 +563,7 @@ enum ActionRunner {
                         guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { continue }
                         e.setIntegerValueField(.mouseEventClickState, value: Int64(clickNumber))
                         e.post(tap: .cghidEventTap)
-                        usleep(type == down ? 55_000 : 75_000)
+                        usleep(type == down ? 40_000 : 45_000)
                     }
                 }
             }
@@ -598,11 +600,54 @@ enum ActionRunner {
         }
     }
 
+    /// Exact button labels that publish, send, delete, or spend money — blocked unless `confirmed == true`.
+    private static let blockedExactLabels: Set<String> = [
+        "share", "post", "publish", "send", "delete", "pay", "buy", "purchase",
+        "share now", "share reel", "share trial", "post now", "delete draft",
+        "confirm order", "place order", "submit order",
+    ]
+
+    /// Checks whether a button label (from AX or on-device Vision OCR of the live window right under `point`)
+    /// is a protected publish/send/delete/pay action.
+    static func dangerousClickLabel(item: AXItem?, at point: CGPoint?, ctx: ActionContext) async -> String? {
+        if let title = item?.title.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            if blockedExactLabels.contains(title.lowercased()) { return title }
+        }
+        guard let point, let wid = ctx.windowID,
+              let (img, bounds) = try? await ScreenGrabber.image(window: wid),
+              bounds.width > 0, bounds.height > 0 else { return nil }
+        let sx = CGFloat(img.width) / bounds.width
+        let sy = CGFloat(img.height) / bounds.height
+        let px = (point.x - bounds.minX) * sx
+        let py = (point.y - bounds.minY) * sy
+        let cropRect = CGRect(x: px - 110, y: py - 45, width: 220, height: 90)
+            .intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        guard !cropRect.isEmpty, let cropped = img.cropping(to: cropRect) else { return nil }
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .fast
+        req.usesLanguageCorrection = false
+        let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
+        try? handler.perform([req])
+        let texts = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+        for t in texts {
+            if blockedExactLabels.contains(t.lowercased()) { return t }
+        }
+        return nil
+    }
+
     /// Clicks like the user's mouse would, sent to that app only, and checks the window reacted.
     /// Tries the element's own press, then a hover-and-click at its spot, then whatever the app
     /// reports at that spot. Some clicks change nothing visible, so that alone isn't an error.
-    static func click(item: AXItem?, at point: CGPoint?, name: String, ctx: ActionContext) async throws -> String {
+    static func click(item: AXItem?, at point: CGPoint?, name: String, confirmed: Bool = false, ctx: ActionContext) async throws -> String {
         guard item != nil || point != nil else { throw HandsError.message("I didn't know where to click.") }
+        if !confirmed, let blocked = await dangerousClickLabel(item: item, at: point, ctx: ctx) {
+            throw HandsError.message("BLOCKED: refused to click \"\(blocked)\" without explicit confirmation.")
+        }
+        // Fast path for iPhone Mirroring: iOS has no hover state or AX elements, so skip the ~2s hover/Watch/AX fallback loop.
+        if isContinuity(ctx.pid), let point {
+            postClick(at: point, count: 1, right: false, ctx: ctx)
+            return "clicked \(name)"
+        }
         // Hover first and let any hover highlight settle, so it isn't mistaken for the click working.
         if let point { hover(point, ctx: ctx); try await Task.sleep(nanoseconds: 150_000_000) }
         let watch = await Watch.start(ctx)
@@ -674,7 +719,6 @@ enum ActionRunner {
         let amount = vertical ? dy : dx
         let dir = vertical ? (dy > 0 ? "down" : "up") : (dx > 0 ? "right" : "left")
         if isContinuity(ctx.pid) {
-            let watch = await Watch.start(ctx)
             withContinuityHID(at: p, needsFocus: true, ctx: ctx) { hid in
                 let rows = min(60, Int(abs(dy).rounded()))
                 let cols = min(60, Int(abs(dx).rounded()))
@@ -686,16 +730,10 @@ enum ActionRunner {
                           let e = CGEvent(scrollWheelEvent2Source: hid, units: .line, wheelCount: 2, wheel1: v, wheel2: h, wheel3: 0) else { continue }
                     e.location = p
                     e.post(tap: .cghidEventTap)
-                    usleep(22_000)
+                    usleep(14_000)
                 }
             }
-            try await Task.sleep(nanoseconds: 350_000_000)
-            if await watch.changed(near: p, radius: 160, anywhere: true) {
-                NSLog("Hands scroll: continuity-line")
-                return "scrolled \(dir)"
-            }
-            let end = vertical ? (dy > 0 ? "bottom" : "top") : "edge"
-            throw HandsError.message("Nothing scrolled on iPhone Mirroring. It may already be at the \(end), or the spot isn't scrollable.")
+            return "scrolled \(dir)"
         }
         let area = scrollArea(at: p, ctx: ctx)
         let bar = area.flatMap { AXSnapshot.element($0, vertical ? "AXVerticalScrollBar" : "AXHorizontalScrollBar") }

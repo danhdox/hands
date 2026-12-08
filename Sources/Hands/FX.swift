@@ -182,8 +182,6 @@ enum ActionFeedback {
         }
         cursor.move(to: t)
         cursor.say(label)
-        await cursor.arrive()                      // the ring or trail lands where the pointer is
-        try await Task.sleep(nanoseconds: 120_000_000)
         switch a.type {
         case "click", "right_click":
             cursor.tap(); ActionFX.shared.ring(at: t, color: color)
@@ -192,9 +190,8 @@ enum ActionFeedback {
         case "drag":
             if let z = ActionRunner.dragTarget(of: a, in: ctx) {
                 cursor.grab(true)
-                ActionFX.shared.dragTrail(from: t, to: z, color: color, duration: 0.6)
+                ActionFX.shared.dragTrail(from: t, to: z, color: color, duration: 0.4)
                 cursor.move(to: z)
-                await cursor.arrive()
             }
         case "type", "set_value":
             cursor.typeOut(a.text ?? "")
