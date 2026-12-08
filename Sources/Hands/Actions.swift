@@ -42,6 +42,44 @@ enum ActionRunner {
         NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.ScreenContinuity"
     }
 
+    /// Ensures Hands.app holds Accessibility permission before posting HID events.
+    /// Never clicks through or scripts System Settings — stops and tells the user which app needs trust.
+    static func ensureContinuityTrust() throws {
+        guard AXIsProcessTrusted() else {
+            throw HandsError.message("Accessibility permission is missing (AXIsProcessTrusted() == false). Add Hands.app in System Settings → Privacy & Security → Accessibility, then retry.")
+        }
+    }
+
+    /// Re-queries the live iPhone Mirroring window bounds right before an action so moved windows
+    /// map 1:1 and disconnected sessions never click the bare desktop.
+    static func freshContinuityWindow(ctx: ActionContext) async throws -> WindowInfo {
+        for attempt in 0..<3 {
+            if let wid = ctx.windowID, let w = Windows.find(wid), w.frame.width > 10, w.frame.height > 10 {
+                return w
+            }
+            if let w = Windows.front(of: ctx.pid), w.frame.width > 10, w.frame.height > 10 {
+                return w
+            }
+            if let w = Windows.all().first(where: { isContinuity($0.pid) && $0.frame.width > 10 && $0.frame.height > 10 }) {
+                return w
+            }
+            if attempt < 2 {
+                try await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        throw HandsError.message("iPhone Mirroring has no active window (phone disconnected or app closed). Refusing to act so events never land on the desktop. Reconnect iPhone Mirroring and call hands_windows.")
+    }
+
+    /// Remaps a global point computed from an earlier screenshot into the window's fresh live bounds
+    /// (preserving exact Retina/1:1 scaling even if the Mirroring window moved after a reconnect).
+    private static func remapContinuityPoint(_ p: CGPoint, from oldBounds: CGRect, to freshBounds: CGRect) -> CGPoint {
+        guard oldBounds.width > 0, oldBounds.height > 0, freshBounds.width > 0, freshBounds.height > 0 else { return p }
+        let relX = (p.x - oldBounds.minX) / oldBounds.width
+        let relY = (p.y - oldBounds.minY) / oldBounds.height
+        return CGPoint(x: freshBounds.minX + relX * freshBounds.width,
+                       y: freshBounds.minY + relY * freshBounds.height)
+    }
+
     /// Activates an app reliably from a background `.accessory` process on macOS 14+
     /// without blocking the main thread.
     private static func bringToFront(_ app: NSRunningApplication) {
@@ -53,9 +91,19 @@ enum ActionRunner {
         app.activate(options: .activateAllWindows)
     }
 
-    /// Runs HID-tap events for iPhone Mirroring, raising it above covering windows, warping the pointer
-    /// onto the target, and restoring the user's cursor and previous frontmost app immediately afterwards.
-    private static func withContinuityHID(at point: CGPoint? = nil, needsFocus: Bool = false, ctx: ActionContext, _ body: (CGEventSource?) -> Void) {
+    /// Runs HID-tap events for iPhone Mirroring, raising it above covering windows, verifying frontmost
+    /// focus when required (so keystrokes never leak into other apps), warping the pointer with the
+    /// proven 150 ms move delay, and optionally restoring the user's cursor and previous frontmost app.
+    private static func withContinuityHID(
+        at point: CGPoint? = nil,
+        needsFocus: Bool = true,
+        requireFrontmost: Bool = false,
+        restoreFocus: Bool = true,
+        moveDelayMicros: useconds_t = 150_000,
+        ctx: ActionContext,
+        _ body: (CGEventSource?) throws -> Void
+    ) throws {
+        try ensureContinuityTrust()
         let prevMouse = CGEvent(source: nil)?.location
         let prevApp = NSWorkspace.shared.frontmostApplication
         var activated = false
@@ -65,7 +113,7 @@ enum ActionRunner {
                 AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
                 AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
             }
-            if !app.isActive {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != ctx.pid {
                 bringToFront(app)
                 activated = true
             }
@@ -75,10 +123,17 @@ enum ActionRunner {
                     usleep(30_000)
                     if Windows.find(wid)?.onScreen == true { break }
                 }
-                usleep(100_000)
-            } else {
-                usleep(85_000)
             }
+            // Wait up to 450 ms for iPhone Mirroring to actually become frontmost (avoids focus-click quirk).
+            for _ in 0..<15 {
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier == ctx.pid { break }
+                usleep(30_000)
+            }
+            if requireFrontmost && NSWorkspace.shared.frontmostApplication?.processIdentifier != ctx.pid {
+                let frontName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
+                throw HandsError.message("Aborted: iPhone Mirroring did not become frontmost (frontmost is \"\(frontName)\"), so keystrokes/paste were not sent.")
+            }
+            usleep(120_000)
         }
         let hid = CGEventSource(stateID: .hidSystemState)
         if let point {
@@ -87,18 +142,20 @@ enum ActionRunner {
             if let mv = CGEvent(mouseEventSource: hid, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
                 mv.post(tap: .cghidEventTap)
             }
-            usleep(25_000)
+            usleep(moveDelayMicros)
         }
-        body(hid)
-        if let prevMouse {
-            usleep(15_000)
-            CGWarpMouseCursorPosition(prevMouse)
-            CGAssociateMouseAndMouseCursorPosition(1)
+        defer {
+            if let prevMouse {
+                usleep(15_000)
+                CGWarpMouseCursorPosition(prevMouse)
+                CGAssociateMouseAndMouseCursorPosition(1)
+            }
+            if restoreFocus, activated, let prevApp, prevApp.processIdentifier != ctx.pid {
+                usleep(15_000)
+                bringToFront(prevApp)
+            }
         }
-        if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
-            usleep(15_000)
-            bringToFront(prevApp)
-        }
+        try body(hid)
     }
 
     /// Where on screen an action lands, in global CoreGraphics points (top-left origin), if it has a target.
@@ -120,16 +177,74 @@ enum ActionRunner {
     }
 
     /// Performs one action. Returns a short past-tense note for the shared history.
-    static func perform(_ action: Action, in ctx: ActionContext) async throws -> String {
+    /// When `dryRun == true`, validates trust, live window bounds, and forbidden-button guards without posting HID/AX events.
+    static func perform(_ action: Action, in ctx: ActionContext, dryRun: Bool = false) async throws -> String {
         let item = action.element.flatMap { id in ctx.items.first { $0.id == id } }
-        let point = target(of: action, in: ctx)
+        var effectiveCtx = ctx
+        var point = target(of: action, in: ctx)
+        var dragEnd = dragTarget(of: action, in: ctx)
         let name = item.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
+
+        if isContinuity(ctx.pid), action.type != "wait" {
+            try ensureContinuityTrust()
+            let fresh = try await freshContinuityWindow(ctx: ctx)
+            if let p = point {
+                let remapped = remapContinuityPoint(p, from: ctx.shot.bounds, to: fresh.frame)
+                guard fresh.frame.insetBy(dx: -2, dy: -2).contains(remapped) else {
+                    throw HandsError.message("Target point (\(Int(remapped.x)),\(Int(remapped.y))) is outside iPhone Mirroring window [\(Int(fresh.frame.minX)),\(Int(fresh.frame.minY)),\(Int(fresh.frame.width)),\(Int(fresh.frame.height))]. Refusing to act.")
+                }
+                point = remapped
+            }
+            if let d = dragEnd {
+                let remapped = remapContinuityPoint(d, from: ctx.shot.bounds, to: fresh.frame)
+                guard fresh.frame.insetBy(dx: -2, dy: -2).contains(remapped) else {
+                    throw HandsError.message("Drag destination (\(Int(remapped.x)),\(Int(remapped.y))) is outside iPhone Mirroring window. Refusing to act.")
+                }
+                dragEnd = remapped
+            }
+            let updatedShot = Shot(url: ctx.shot.url, pixelSize: ctx.shot.pixelSize, bounds: fresh.frame)
+            effectiveCtx = ActionContext(pid: fresh.pid, windowID: fresh.id, shot: updatedShot, items: ctx.items)
+        }
+
+        if dryRun {
+            if ["click", "double_click", "right_click"].contains(action.type),
+               action.confirmed != true,
+               let blocked = await dangerousClickLabel(item: item, at: point, ctx: effectiveCtx) {
+                throw HandsError.message("BLOCKED (dry-run): refused to \(action.type) \"\(blocked)\" without explicit confirmation.")
+            }
+            if ["scroll", "drag"].contains(action.type) {
+                let checkPoint = point ?? CGPoint(x: effectiveCtx.shot.bounds.midX, y: effectiveCtx.shot.bounds.midY)
+                if action.confirmed != true, let blocked = await dangerousClickLabel(item: nil, at: checkPoint, ctx: effectiveCtx) {
+                    throw HandsError.message("BLOCKED (dry-run): refused to \(action.type) near \"\(blocked)\" without explicit confirmation.")
+                }
+            }
+            let coordStr = point.map { " at global (\(Int($0.x)),\(Int($0.y)))" } ?? ""
+            let winStr = effectiveCtx.windowID.map { " window=\($0)" } ?? ""
+            return "DRY RUN: would \(action.type)\(coordStr)\(winStr) [trusted=\(AXIsProcessTrusted())]"
+        }
+
         switch action.type {
         case "click":
-            return try await click(item: item, at: point, name: name, confirmed: action.confirmed == true, ctx: ctx)
+            return try await click(item: item, at: point, name: name, confirmed: action.confirmed == true, ctx: effectiveCtx)
         case "drag":
-            guard let from = point, let to = dragTarget(of: action, in: ctx) else {
+            guard let from = point, let to = dragEnd else {
                 throw HandsError.message("A drag needs a start (element or x,y) and an end (to or x2,y2).")
+            }
+            // iPhone Mirroring ignores CGEvent leftMouseDragged; map swipes to scroll-wheel events at window center.
+            if isContinuity(effectiveCtx.pid) {
+                if action.confirmed != true {
+                    if let blocked = await dangerousClickLabel(item: nil, at: from, ctx: effectiveCtx) {
+                        throw HandsError.message("BLOCKED: refused to swipe near \"\(blocked)\" without explicit confirmation.")
+                    }
+                    if let blocked = await dangerousClickLabel(item: nil, at: to, ctx: effectiveCtx) {
+                        throw HandsError.message("BLOCKED: refused to swipe near \"\(blocked)\" without explicit confirmation.")
+                    }
+                }
+                let dy = Double(from.y - to.y) / 14.0
+                let dx = Double(from.x - to.x) / 14.0
+                let center = CGPoint(x: effectiveCtx.shot.bounds.midX, y: effectiveCtx.shot.bounds.midY)
+                let res = try await scroll(dy: abs(dy) >= 0.5 ? dy : 0, dx: abs(dx) >= 0.5 ? dx : 0, at: center, confirmed: action.confirmed == true, ctx: effectiveCtx)
+                return "swiped via scroll-wheel (\(res))"
             }
             // A slider (or anything with a range) is set directly: reliable, and works in the background.
             if let item, let v = sliderValue(item, at: to) {
@@ -139,60 +254,63 @@ enum ActionRunner {
             }
             // Otherwise send the drag to the app, then check the window actually changed where it
             // was picked up or dropped. Many apps only take drags from the real mouse.
-            let before = try? await ScreenGrabber.image(window: ctx.windowID ?? 0)
-            postDrag(from: from, to: to, ctx: ctx)
+            let before = try? await ScreenGrabber.image(window: effectiveCtx.windowID ?? 0)
+            try postDrag(from: from, to: to, ctx: effectiveCtx)
             try await Task.sleep(nanoseconds: 350_000_000)
-            if let before, let after = try? await ScreenGrabber.image(window: ctx.windowID ?? 0),
+            if let before, let after = try? await ScreenGrabber.image(window: effectiveCtx.windowID ?? 0),
                ScreenGrabber.change(before, after, around: from) < 0.002, ScreenGrabber.change(before, after, around: to) < 0.002 {
                 throw HandsError.message("The app ignored the drag from the background (nothing moved). It may only accept drags from the real mouse.")
             }
-            let dest = action.to.flatMap { id in ctx.items.first { $0.id == id } }.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
+            let dest = action.to.flatMap { id in effectiveCtx.items.first { $0.id == id } }.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
             return "dragged \(name) to \(dest)"
         case "double_click":
             guard let point else { throw HandsError.message("I didn't know where to double-click.") }
-            postClick(at: point, count: 2, right: false, ctx: ctx)
+            if action.confirmed != true, let blocked = await dangerousClickLabel(item: item, at: point, ctx: effectiveCtx) {
+                throw HandsError.message("BLOCKED: refused to double-click \"\(blocked)\" without explicit confirmation.")
+            }
+            try postClick(at: point, count: 2, right: false, ctx: effectiveCtx)
             return "double-clicked \(name)"
         case "right_click":
             if let item, AXUIElementPerformAction(item.element, kAXShowMenuAction as CFString) == .success { return "opened the menu on \(name)" }
             guard let point else { throw HandsError.message("I didn't know where to right-click.") }
-            postClick(at: point, count: 1, right: true, ctx: ctx)
+            try postClick(at: point, count: 1, right: true, ctx: effectiveCtx)
             return "right-clicked \(name)"
         case "type":
             let text = action.text ?? ""
-            try typeText(text, into: item?.element, at: item == nil ? point : nil, ctx: ctx)
-            return "typed \"\(text.prefix(60))\""
+            return try await typeText(text, into: item?.element, at: item == nil ? point : nil, confirmed: action.confirmed == true, ctx: effectiveCtx)
         case "set_value":
             guard let item else { throw HandsError.message("I need a field to set.") }
             if isSecure(item.element) { throw HandsError.message("That's a password field. Please type it yourself.") }
-            try replaceText(action.text ?? "", in: item.element, ctx: ctx)
+            try await replaceText(action.text ?? "", in: item.element, ctx: effectiveCtx)
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
             let combo = action.keys ?? ""
-            if isContinuity(ctx.pid) {
-                try pressKeys(combo, pid: ctx.pid)
+            if isContinuity(effectiveCtx.pid) {
+                try pressKeys(combo, pid: effectiveCtx.pid, ctx: effectiveCtx)
                 return "pressed \(combo)"
             }
             // A shortcut that belongs to a menu command (cmd+w, cmd+s…) is that command: run it the way
             // menu commands are run, since the key alone does nothing while the app is in the background.
-            if item == nil, let hit = menuItem(forKeys: combo, pid: ctx.pid) {
-                return try runMenuItem(hit, ctx: ctx) + " (\(combo))"
+            if item == nil, let hit = menuItem(forKeys: combo, pid: effectiveCtx.pid) {
+                return try runMenuItem(hit, ctx: effectiveCtx) + " (\(combo))"
             }
             // With an element, the key goes to that field; otherwise to whatever has focus in the agent's window.
-            try withKeyboard(ctx, focusing: item?.element) { try pressKeys(combo, pid: ctx.pid) }
+            try withKeyboard(effectiveCtx, focusing: item?.element) { try pressKeys(combo, pid: effectiveCtx.pid) }
             return "pressed \(combo)"
         case "menu":
             let path = action.text ?? ""
-            do { return try runMenuItem(try menuItem(path: path, pid: ctx.pid), ctx: ctx) }
+            do { return try runMenuItem(try menuItem(path: path, pid: effectiveCtx.pid), ctx: effectiveCtx) }
             catch {
                 // Window commands work even when an app names or places them differently.
                 let last = path.split(separator: ">").last.map(String.init) ?? path
-                if let done = windowCommand(last.trimmingCharacters(in: .whitespaces), ctx: ctx) { return done }
+                if let done = windowCommand(last.trimmingCharacters(in: .whitespaces), ctx: effectiveCtx) { return done }
                 throw error
             }
         case "scroll":
             let dx = action.dx ?? 0
             let dy = action.dy ?? (dx == 0 ? 3 : 0)
-            return try await scroll(dy: dy, dx: dx, at: point ?? CGPoint(x: ctx.shot.bounds.midX, y: ctx.shot.bounds.midY), ctx: ctx)
+            let defaultPoint = CGPoint(x: effectiveCtx.shot.bounds.midX, y: effectiveCtx.shot.bounds.midY)
+            return try await scroll(dy: dy, dx: dx, at: point ?? defaultPoint, confirmed: action.confirmed == true, ctx: effectiveCtx)
         case "wait":
             let ms = max(100, min(5000, action.ms ?? 800))
             try await Task.sleep(nanoseconds: UInt64(ms * 1_000_000))
@@ -337,47 +455,130 @@ enum ActionRunner {
 
     // MARK: Typing
 
-    /// Types into a field without taking keyboard focus from the user: inserts through
-    /// accessibility when the field allows it, else sends keystrokes to that app only.
-    static func typeText(_ text: String, into element: AXUIElement?, at point: CGPoint?, ctx: ActionContext) throws {
-        if isContinuity(ctx.pid) {
-            // Click (if point given) and type inside ONE activation block so focus never ping-pongs.
-            withContinuityHID(at: point, needsFocus: true, ctx: ctx) { hid in
-                if let point {
-                    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-                        guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { continue }
-                        e.setIntegerValueField(.mouseEventClickState, value: 1)
-                        e.post(tap: .cghidEventTap)
-                        usleep(type == .leftMouseDown ? 55_000 : 120_000)
-                    }
-                }
-                // Send line by line (real Return key for newlines) so iOS UITextView never drops characters after \n.
-                let lines = text.components(separatedBy: "\n")
-                for (li, line) in lines.enumerated() {
-                    if li > 0 {
-                        for keyDown in [true, false] {
-                            CGEvent(keyboardEventSource: hid, virtualKey: 36, keyDown: keyDown)?.post(tap: .cghidEventTap)
-                            usleep(20_000)
-                        }
-                        usleep(45_000)
-                    }
-                    let utf16 = Array(line.utf16)
-                    var index = 0
-                    while index < utf16.count {
-                        let chunk = Array(utf16[index..<min(index + 4, utf16.count)])
-                        for keyDown in [true, false] {
-                            let e = CGEvent(keyboardEventSource: hid, virtualKey: 0, keyDown: keyDown)
-                            chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
-                            e?.post(tap: .cghidEventTap)
-                        }
-                        usleep(24_000)
-                        index += 4
-                    }
+    /// Runs Vision OCR over a live window capture and returns recognized lines (lowercased).
+    private static func recognizeWindowText(windowID: CGWindowID) async -> [String] {
+        guard let (img, _) = try? await ScreenGrabber.image(window: windowID) else { return [] }
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .fast
+        req.usesLanguageCorrection = false
+        let handler = VNImageRequestHandler(cgImage: img, options: [:])
+        try? handler.perform([req])
+        return (req.results ?? []).compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// Sends a Cmd+<keyCode> shortcut inside an already-focused Continuity HID block.
+    private static func postContinuityCmdKey(_ keyCode: CGKeyCode, hid: CGEventSource?) {
+        CGEvent(keyboardEventSource: hid, virtualKey: 55, keyDown: true)?.post(tap: .cghidEventTap)
+        usleep(30_000)
+        for keyDown in [true, false] {
+            let e = CGEvent(keyboardEventSource: hid, virtualKey: keyCode, keyDown: keyDown)
+            e?.flags = .maskCommand
+            e?.post(tap: .cghidEventTap)
+            usleep(40_000)
+        }
+        CGEvent(keyboardEventSource: hid, virtualKey: 55, keyDown: false)?.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
+
+    /// Types into iPhone Mirroring via Universal Clipboard (pbcopy + Cmd+A + Cmd+V) with frontmost
+    /// verification, "Pasting from…" banner waiting, OCR verification, retry, and clipboard restoration.
+    private static func typeTextContinuity(_ text: String, at point: CGPoint?, confirmed: Bool, ctx: ActionContext) async throws -> String {
+        if let point, !confirmed, let blocked = await dangerousClickLabel(item: nil, at: point, ctx: ctx) {
+            throw HandsError.message("BLOCKED: refused to tap \"\(blocked)\" to type without explicit confirmation.")
+        }
+        let prevApp = NSWorkspace.shared.frontmostApplication
+        let pb = NSPasteboard.general
+        let savedClipboard = pb.string(forType: .string)
+        defer {
+            if let savedClipboard {
+                pb.clearContents()
+                pb.setString(savedClipboard, forType: .string)
+            }
+            if let prevApp, prevApp.processIdentifier != ctx.pid {
+                bringToFront(prevApp)
+            }
+        }
+
+        if let point {
+            try withContinuityHID(at: point, needsFocus: true, requireFrontmost: true, restoreFocus: false, moveDelayMicros: 150_000, ctx: ctx) { hid in
+                for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                    guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { continue }
+                    e.setIntegerValueField(.mouseEventClickState, value: 1)
+                    e.post(tap: .cghidEventTap)
+                    usleep(type == .leftMouseDown ? 90_000 : 80_000)
                 }
             }
-            return
+            try await Task.sleep(nanoseconds: 500_000_000)
         }
-        if element == nil, let point { postClick(at: point, count: 1, right: false, ctx: ctx); usleep(150_000) }
+
+        // Build a verification snippet (longest word >= 4 chars from first line) so we can verify via OCR.
+        let verifyToken = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .map { $0.trimmingCharacters(in: .punctuationCharacters).lowercased() }
+            .first(where: { $0.count >= 4 && $0.allSatisfy(\.isASCII) })
+
+        var verified = false
+        var sawAllowPaste = false
+        for attempt in 1...2 {
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            // Universal Clipboard needs ~1.8s to sync to the iPhone before Cmd+V.
+            try await Task.sleep(nanoseconds: attempt == 1 ? 1_800_000_000 : 1_400_000_000)
+
+            // Cmd+A to replace any existing text cleanly (so retries never duplicate).
+            try withContinuityHID(needsFocus: true, requireFrontmost: true, restoreFocus: false, ctx: ctx) { hid in
+                postContinuityCmdKey(0, hid: hid)   // kVK_ANSI_A
+            }
+            try await Task.sleep(nanoseconds: 450_000_000)
+
+            // Cmd+V to paste via Universal Clipboard.
+            try withContinuityHID(needsFocus: true, requireFrontmost: true, restoreFocus: false, ctx: ctx) { hid in
+                postContinuityCmdKey(9, hid: hid)   // kVK_ANSI_V
+            }
+            try await Task.sleep(nanoseconds: 2_800_000_000)
+
+            guard let wid = ctx.windowID else { verified = true; break }
+            var ocrLines = await recognizeWindowText(windowID: wid)
+            var joined = ocrLines.joined(separator: " ").lowercased()
+
+            // Wait up to ~10s while iOS displays the "Pasting from '<Mac>'…" Universal Clipboard banner.
+            for _ in 0..<5 where joined.contains("pasting from") {
+                try await Task.sleep(nanoseconds: 1_500_000_000)
+                ocrLines = await recognizeWindowText(windowID: wid)
+                joined = ocrLines.joined(separator: " ").lowercased()
+            }
+            if joined.contains("allow paste") {
+                sawAllowPaste = true
+                break
+            }
+            if let token = verifyToken {
+                if joined.contains(token) {
+                    verified = true
+                    break
+                }
+            } else {
+                verified = true
+                break
+            }
+        }
+
+        if sawAllowPaste {
+            return "pasted \"\(text.prefix(60))\" (iOS \"Allow Paste\" prompt is visible — tap Allow Paste to finish)"
+        }
+        if verified {
+            return "pasted \"\(text.prefix(60))\" (verified)"
+        }
+        return "pasted \"\(text.prefix(60))\" (could not confirm via OCR — check screenshot)"
+    }
+
+    /// Types into a field without taking keyboard focus from the user: inserts through
+    /// accessibility when the field allows it, else sends keystrokes to that app only.
+    /// On iPhone Mirroring, uses Universal Clipboard paste (Cmd+A + Cmd+V) with frontmost verification.
+    static func typeText(_ text: String, into element: AXUIElement?, at point: CGPoint?, confirmed: Bool = false, ctx: ActionContext) async throws -> String {
+        if isContinuity(ctx.pid) {
+            return try await typeTextContinuity(text, at: point, confirmed: confirmed, ctx: ctx)
+        }
+        if element == nil, let point { try postClick(at: point, count: 1, right: false, ctx: ctx); usleep(150_000) }
         var target = element
         if target == nil {
             // The app's focused field may be in another of its windows; only use it when it's in ours.
@@ -397,10 +598,10 @@ enum ActionRunner {
             }
             // 1. Insert at the caret, like dictation does.
             let insert = AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, text as CFString)
-            if insert == .success, applied() { return }
+            if insert == .success, applied() { return "typed \"\(text.prefix(60))\"" }
             // 2. Fields that only take a whole value: set it, but only when that can't duplicate anything.
             if insert != .success, before.isEmpty,
-               AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, text as CFString) == .success, applied() { return }
+               AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, text as CFString) == .success, applied() { return "typed \"\(text.prefix(60))\"" }
         }
         try withKeyboard(ctx, focusing: target) {
             let utf16 = Array(text.utf16)
@@ -416,11 +617,12 @@ enum ActionRunner {
                 index += 16
             }
         }
+        return "typed \"\(text.prefix(60))\""
     }
 
     /// Replaces a field's whole contents. Native fields take a new value directly; web editors
     /// get their text selected through accessibility, deleted, and the new text typed paragraph by paragraph.
-    static func replaceText(_ text: String, in el: AXUIElement, ctx: ActionContext) throws {
+    static func replaceText(_ text: String, in el: AXUIElement, ctx: ActionContext) async throws {
         let current = { AXSnapshot.string(el, kAXValueAttribute as String) ?? "" }
         if AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString) == .success {
             for _ in 0..<8 { usleep(80_000); if current() == text { return } }
@@ -442,7 +644,7 @@ enum ActionRunner {
         let paragraphs = text.components(separatedBy: "\n")
         for (i, p) in paragraphs.enumerated() {
             if i > 0 { try withKeyboard(ctx, focusing: el) { try pressKeys("return", pid: ctx.pid) } }
-            if !p.isEmpty { try typeText(p, into: el, at: nil, ctx: ctx) }
+            if !p.isEmpty { _ = try await typeText(p, into: el, at: nil, ctx: ctx) }
         }
     }
 
@@ -490,7 +692,7 @@ enum ActionRunner {
         try body()
     }
 
-    static func pressKeys(_ combo: String, pid: pid_t) throws {
+    static func pressKeys(_ combo: String, pid: pid_t, ctx: ActionContext? = nil) throws {
         var flags: CGEventFlags = []
         var keyCode: CGKeyCode?
         for part in combo.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {
@@ -504,21 +706,21 @@ enum ActionRunner {
         }
         guard let keyCode else { throw HandsError.message("I don't know the key \(combo).") }
         if isContinuity(pid) {
-            let dummyCtx = ActionContext(pid: pid, windowID: nil, shot: Shot(url: URL(fileURLWithPath: "/dev/null"), pixelSize: .zero, bounds: .zero), items: [])
-            withContinuityHID(needsFocus: true, ctx: dummyCtx) { hid in
+            let effectiveCtx = ctx ?? ActionContext(pid: pid, windowID: Windows.front(of: pid)?.id, shot: Shot(url: URL(fileURLWithPath: "/dev/null"), pixelSize: .zero, bounds: .zero), items: [])
+            try withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: effectiveCtx) { hid in
                 if flags.contains(.maskCommand) {
                     CGEvent(keyboardEventSource: hid, virtualKey: 55, keyDown: true)?.post(tap: .cghidEventTap)
-                    usleep(25_000)
+                    usleep(30_000)
                 }
                 for keyDown in [true, false] {
                     let e = CGEvent(keyboardEventSource: hid, virtualKey: keyCode, keyDown: keyDown)
                     e?.flags = flags
                     e?.post(tap: .cghidEventTap)
-                    usleep(35_000)
+                    usleep(40_000)
                 }
                 if flags.contains(.maskCommand) {
                     CGEvent(keyboardEventSource: hid, virtualKey: 55, keyDown: false)?.post(tap: .cghidEventTap)
-                    usleep(25_000)
+                    usleep(30_000)
                 }
             }
             return
@@ -552,18 +754,19 @@ enum ActionRunner {
 
     /// Clicks inside the target window by sending the events to that app alone, after hovering there
     /// like a real pointer. The user's pointer stays where they left it.
-    static func postClick(at point: CGPoint, count: Int, right: Bool, ctx: ActionContext) {
+    static func postClick(at point: CGPoint, count: Int, right: Bool, ctx: ActionContext) throws {
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
         let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
         let button: CGMouseButton = right ? .right : .left
         if isContinuity(ctx.pid) {
-            withContinuityHID(at: point, needsFocus: true, ctx: ctx) { hid in
+            try withContinuityHID(at: point, needsFocus: true, requireFrontmost: true, moveDelayMicros: 150_000, ctx: ctx) { hid in
                 for clickNumber in 1...max(1, count) {
                     for type in [down, up] {
                         guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { continue }
                         e.setIntegerValueField(.mouseEventClickState, value: Int64(clickNumber))
                         e.post(tap: .cghidEventTap)
-                        usleep(type == down ? 40_000 : 45_000)
+                        // Proven iOS tap timing: 90 ms hold between mouseDown and mouseUp so iOS registers the tap.
+                        usleep(type == down ? 90_000 : 50_000)
                     }
                 }
             }
@@ -600,18 +803,34 @@ enum ActionRunner {
         }
     }
 
-    /// Exact button labels that publish, send, delete, or spend money — blocked unless `confirmed == true`.
-    private static let blockedExactLabels: Set<String> = [
-        "share", "post", "publish", "send", "delete", "pay", "buy", "purchase",
-        "share now", "share reel", "share trial", "post now", "delete draft",
+    /// Exact button labels that publish, send, delete, discard, or spend money — blocked unless `confirmed == true`.
+    /// Users can extend this deny-list via `~/Library/Application Support/Hands/forbidden-buttons.txt` (one label per line).
+    private static let defaultBlockedLabels: Set<String> = [
+        "share", "post", "publish", "send", "delete", "discard", "pay", "buy", "purchase",
+        "share now", "share reel", "share trial", "post now", "publish now", "send now",
+        "delete draft", "delete post", "delete reel",
+        "discard draft", "discard edits", "discard changes",
         "confirm order", "place order", "submit order",
     ]
 
-    /// Checks whether a button label (from AX or on-device Vision OCR of the live window right under `point`)
-    /// is a protected publish/send/delete/pay action.
+    private static var blockedExactLabels: Set<String> {
+        var labels = defaultBlockedLabels
+        let custom = Config.supportDir.appendingPathComponent("forbidden-buttons.txt")
+        if let raw = try? String(contentsOf: custom, encoding: .utf8) {
+            for line in raw.components(separatedBy: .newlines) {
+                let cleaned = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !cleaned.isEmpty && !cleaned.hasPrefix("#") { labels.insert(cleaned) }
+            }
+        }
+        return labels
+    }
+
+    /// Checks whether a button label (from AX or on-device Vision OCR of the live window within a
+    /// forbidden-zone margin around `point`) is a protected publish/send/delete/discard/pay action.
     static func dangerousClickLabel(item: AXItem?, at point: CGPoint?, ctx: ActionContext) async -> String? {
+        let blocked = blockedExactLabels
         if let title = item?.title.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-            if blockedExactLabels.contains(title.lowercased()) { return title }
+            if blocked.contains(title.lowercased()) { return title }
         }
         guard let point, let wid = ctx.windowID,
               let (img, bounds) = try? await ScreenGrabber.image(window: wid),
@@ -620,7 +839,8 @@ enum ActionRunner {
         let sy = CGFloat(img.height) / bounds.height
         let px = (point.x - bounds.minX) * sx
         let py = (point.y - bounds.minY) * sy
-        let cropRect = CGRect(x: px - 110, y: py - 45, width: 220, height: 90)
+        // Generous forbidden-zone box (260x110 px) around the target so off-by-a-few-px taps never hit Share/Post/Discard.
+        let cropRect = CGRect(x: px - 130, y: py - 55, width: 260, height: 110)
             .intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height))
         guard !cropRect.isEmpty, let cropped = img.cropping(to: cropRect) else { return nil }
         let req = VNRecognizeTextRequest()
@@ -630,7 +850,7 @@ enum ActionRunner {
         try? handler.perform([req])
         let texts = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
         for t in texts {
-            if blockedExactLabels.contains(t.lowercased()) { return t }
+            if blocked.contains(t.lowercased()) { return t }
         }
         return nil
     }
@@ -645,7 +865,7 @@ enum ActionRunner {
         }
         // Fast path for iPhone Mirroring: iOS has no hover state or AX elements, so skip the ~2s hover/Watch/AX fallback loop.
         if isContinuity(ctx.pid), let point {
-            postClick(at: point, count: 1, right: false, ctx: ctx)
+            try postClick(at: point, count: 1, right: false, ctx: ctx)
             return "clicked \(name)"
         }
         // Hover first and let any hover highlight settle, so it isn't mistaken for the click working.
@@ -660,7 +880,7 @@ enum ActionRunner {
             }
         }
         guard let point else { return "clicked \(name) (nothing on screen changed)" }
-        postClick(at: point, count: 1, right: false, ctx: ctx)
+        try postClick(at: point, count: 1, right: false, ctx: ctx)
         try await Task.sleep(nanoseconds: 300_000_000)
         if await watch.changed(near: point) { return "clicked \(name)" }
         if item == nil {
@@ -714,23 +934,29 @@ enum ActionRunner {
     /// Scrolls whatever is under `p`, the way the user's scroll wheel would, and checks it moved.
     /// Tries wheel clicks sent to that app, then the scroll area's own scroll bar through
     /// accessibility, then smooth trackpad-style scrolling, which some apps only follow.
-    static func scroll(dy: Double, dx: Double, at p: CGPoint, ctx: ActionContext) async throws -> String {
+    static func scroll(dy: Double, dx: Double, at p: CGPoint, confirmed: Bool = false, ctx: ActionContext) async throws -> String {
         let vertical = dy != 0
         let amount = vertical ? dy : dx
         let dir = vertical ? (dy > 0 ? "down" : "up") : (dx > 0 ? "right" : "left")
         if isContinuity(ctx.pid) {
-            withContinuityHID(at: p, needsFocus: true, ctx: ctx) { hid in
-                let rows = min(60, Int(abs(dy).rounded()))
-                let cols = min(60, Int(abs(dx).rounded()))
+            // Safety: never scroll near a forbidden commit button (Share/Post/Delete/Discard).
+            if !confirmed, let blocked = await dangerousClickLabel(item: nil, at: p, ctx: ctx) {
+                throw HandsError.message("BLOCKED: refused to scroll near \"\(blocked)\" without explicit confirmation.")
+            }
+            try withContinuityHID(at: p, needsFocus: true, requireFrontmost: true, moveDelayMicros: 150_000, ctx: ctx) { hid in
+                let rows = min(90, Int(abs(dy).rounded()))
+                let cols = min(90, Int(abs(dx).rounded()))
                 let count = max(1, max(rows, cols))
+                let horizontal = cols > 0
                 for i in 0..<count {
-                    let v: Int32 = i < rows ? (dy > 0 ? -6 : 6) : 0
-                    let h: Int32 = i < cols ? (dx > 0 ? -6 : 6) : 0
+                    // Negative wheel1 moves further down a list (finger swipe up), matching proven scroll.swift.
+                    let v: Int32 = i < rows ? (dy > 0 ? -8 : 8) : 0
+                    let h: Int32 = i < cols ? (dx > 0 ? -8 : 8) : 0
                     guard v != 0 || h != 0,
-                          let e = CGEvent(scrollWheelEvent2Source: hid, units: .line, wheelCount: 2, wheel1: v, wheel2: h, wheel3: 0) else { continue }
+                          let e = CGEvent(scrollWheelEvent2Source: hid, units: .line, wheelCount: horizontal ? 2 : 1, wheel1: v, wheel2: h, wheel3: 0) else { continue }
                     e.location = p
                     e.post(tap: .cghidEventTap)
-                    usleep(14_000)
+                    usleep(30_000)
                 }
             }
             return "scrolled \(dir)"
@@ -963,9 +1189,9 @@ enum ActionRunner {
 
     /// Press, move in small steps, release: sent to the app alone, so the real pointer stays put.
     /// Apps that only accept drags from the real mouse may ignore it.
-    static func postDrag(from a: CGPoint, to b: CGPoint, ctx: ActionContext) {
+    static func postDrag(from a: CGPoint, to b: CGPoint, ctx: ActionContext) throws {
         if isContinuity(ctx.pid) {
-            withContinuityHID(at: a, needsFocus: true, ctx: ctx) { hid in
+            try withContinuityHID(at: a, needsFocus: true, requireFrontmost: true, ctx: ctx) { hid in
                 func post(_ type: CGEventType, _ p: CGPoint) {
                     CGWarpMouseCursorPosition(p)
                     guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return }
@@ -1039,6 +1265,55 @@ enum ActionRunner {
             return try await NSWorkspace.shared.openApplication(at: url, configuration: config)
         }
         throw HandsError.message("I couldn't find an app called \(name).")
+    }
+}
+
+/// Per-step audit log (`~/Library/Application Support/Hands/actions.jsonl`) recording every action,
+/// global point, before/after screenshot paths, dry-run flag, Accessibility trust, and outcome.
+enum ActionLog {
+    static var fileURL: URL { Config.supportDir.appendingPathComponent("actions.jsonl") }
+    private static let iso = ISO8601DateFormatter()
+
+    static func append(
+        action: Action,
+        app: String?,
+        windowID: CGWindowID?,
+        point: CGPoint?,
+        beforeShot: String?,
+        afterShot: String?,
+        dryRun: Bool,
+        result: String?,
+        error: String?
+    ) {
+        var entry: [String: Any] = [
+            "ts": iso.string(from: Date()),
+            "action": action.type,
+            "dry_run": dryRun,
+            "trusted": AXIsProcessTrusted(),
+        ]
+        if let app, !app.isEmpty { entry["app"] = app }
+        if let windowID { entry["window_id"] = Int(windowID) }
+        if let point {
+            entry["global_x"] = Int(point.x.rounded())
+            entry["global_y"] = Int(point.y.rounded())
+        }
+        if let beforeShot, !beforeShot.isEmpty { entry["before_shot"] = beforeShot }
+        if let afterShot, !afterShot.isEmpty { entry["after_shot"] = afterShot }
+        if let result, !result.isEmpty { entry["result"] = result }
+        if let error, !error.isEmpty { entry["error"] = error }
+        guard var data = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) else { return }
+        data.append(0x0A)
+        let url = fileURL
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: data)
+            chmod(url.path, 0o600)
+            return
+        }
+        if let fh = try? FileHandle(forWritingTo: url) {
+            defer { try? fh.close() }
+            _ = try? fh.seekToEnd()
+            try? fh.write(contentsOf: data)
+        }
     }
 }
 

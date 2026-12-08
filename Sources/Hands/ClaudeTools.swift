@@ -189,7 +189,14 @@ final class ToolHost {
                 return pinned
             }
             let all = Windows.all().filter { $0.app.localizedCaseInsensitiveCompare(app) == .orderedSame }
-            if let chosen = all.first(where: { $0.onScreen }) ?? all.first {
+            let preferred: [WindowInfo]
+            if app.localizedCaseInsensitiveCompare("iPhone Mirroring") == .orderedSame {
+                let phone = all.filter { $0.title.localizedCaseInsensitiveCompare("iPhone Mirroring") == .orderedSame }
+                preferred = phone.isEmpty ? all : phone
+            } else {
+                preferred = all
+            }
+            if let chosen = preferred.first(where: { $0.onScreen }) ?? preferred.first {
                 pin(chosen)
                 return chosen
             }
@@ -262,53 +269,112 @@ final class ToolHost {
         let raw = args["actions"] as? [[String: Any]] ?? []
         let actions = try JSONDecoder().decode([Action].self, from: JSONSerialization.data(withJSONObject: raw))
         guard !actions.isEmpty else { throw HandsError.message("No actions given.") }
+        let dryRun = (args["dry_run"] as? Bool) ?? false
         var id = (args["window_id"] as? NSNumber)?.uint32Value ?? 0
         if id == 0, let w = window(for: args) { id = w.id }
+        // Refuse to fall back to bare desktop when a specific app or window_id was requested (e.g. disconnected iPhone Mirroring).
+        let requestedTarget = (args["window_id"] != nil || args["app"] != nil)
+        let isOpenAppOnly = actions.first?.type == "open_app"
+        if requestedTarget && id == 0 && !isOpenAppOnly {
+            let targetDesc = (args["app"] as? String) ?? "window \(args["window_id"] ?? "")"
+            throw HandsError.message("No active window found for \"\(targetDesc)\" (it may be closed or disconnected). Refusing to act so events never land on the desktop. Call hands_windows first.")
+        }
         var look: Look
         if let cached = looks[id] { look = cached } else { look = try await capture(id == 0 ? nil : Windows.find(id)).1 }
         var ctx = ActionContext(pid: look.pid, windowID: id == 0 ? nil : id, shot: look.shot, items: look.items)
         let lookAfter = (args["look_after"] as? Bool) ?? true
         let includeImage = args["include_image"] as? Bool != false
+        let appName = NSRunningApplication(processIdentifier: ctx.pid)?.localizedName ?? (args["app"] as? String)
         var notes: [String] = []
         var didBlindClick = false
+        struct PendingLog {
+            let action: Action
+            let app: String?
+            let windowID: CGWindowID?
+            let point: CGPoint?
+            let beforeShot: String?
+            let result: String?
+            let error: String?
+        }
+        var pendingLogs: [PendingLog] = []
+        func flushLogs(afterShot: String?) {
+            for log in pendingLogs {
+                ActionLog.append(
+                    action: log.action,
+                    app: log.app,
+                    windowID: log.windowID,
+                    point: log.point,
+                    beforeShot: log.beforeShot,
+                    afterShot: afterShot,
+                    dryRun: dryRun,
+                    result: log.result,
+                    error: log.error
+                )
+            }
+            pendingLogs.removeAll()
+        }
+
         for (idx, action) in actions.enumerated() {
             // Never allow a second blind click on a no-AX surface (e.g. iPhone Mirroring) without seeing the screen first.
-            if (action.type == "click" || action.type == "double_click"),
+            if !dryRun, (action.type == "click" || action.type == "double_click"),
                (ActionRunner.isContinuity(ctx.pid) || ctx.items.isEmpty), didBlindClick {
                 notes.append("Stopped before a second blind click — inspect the fresh screenshot first.")
                 break
             }
             switch action.type {
             case "open_app":
-                let app = try await ActionRunner.openApp(named: action.text ?? "")
-                let w = try await waitForWindow(app.processIdentifier)
-                ctx = ActionContext(pid: app.processIdentifier, windowID: w?.id, shot: look.shot, items: [])
-                notes.append("opened \(action.text ?? "")" + (w.map { " (window \($0.id))" } ?? " (no window yet)"))
+                if dryRun {
+                    notes.append("DRY RUN: would open_app \(action.text ?? "")")
+                    pendingLogs.append(PendingLog(action: action, app: action.text, windowID: nil, point: nil, beforeShot: ctx.shot.url.path, result: "dry_run", error: nil))
+                } else {
+                    let app = try await ActionRunner.openApp(named: action.text ?? "")
+                    let w = try await waitForWindow(app.processIdentifier)
+                    ctx = ActionContext(pid: app.processIdentifier, windowID: w?.id, shot: look.shot, items: [])
+                    let msg = "opened \(action.text ?? "")" + (w.map { " (window \($0.id))" } ?? " (no window yet)")
+                    notes.append(msg)
+                    pendingLogs.append(PendingLog(action: action, app: action.text, windowID: w?.id, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
+                }
             case "use_window":
                 guard let wid = action.window, let w = Windows.find(CGWindowID(wid)) else { throw HandsError.message("No such window.") }
                 look = try await capture(w).1
                 ctx = ActionContext(pid: w.pid, windowID: w.id, shot: look.shot, items: look.items)
-                notes.append("switched to window \(w.id)")
+                let msg = "switched to window \(w.id)"
+                notes.append(msg)
+                pendingLogs.append(PendingLog(action: action, app: w.app, windowID: w.id, point: nil, beforeShot: look.shot.url.path, result: msg, error: nil))
             default:
                 seats[current]?.hide?.cancel()
-                let shown = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
+                let shown: CGPoint?
+                if dryRun {
+                    shown = ActionRunner.target(of: action, in: ctx)
+                } else {
+                    shown = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
                                                             label: ActionFeedback.label(for: action, in: ctx))
+                }
                 do {
-                    notes.append(try await ActionRunner.perform(action, in: ctx))
-                    ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: nil)
-                    if action.type == "click" || action.type == "double_click" { didBlindClick = true }
+                    let res = try await ActionRunner.perform(action, in: ctx, dryRun: dryRun)
+                    notes.append(res)
+                    pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: shown, beforeShot: ctx.shot.url.path, result: res, error: nil))
+                    if !dryRun {
+                        ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: nil)
+                        if action.type == "click" || action.type == "double_click" { didBlindClick = true }
+                    }
                 } catch {
-                    ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: error.localizedDescription)
+                    if !dryRun {
+                        ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: error.localizedDescription)
+                    }
                     notes.append("FAILED \(action.type): \(error.localizedDescription)")
+                    pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: shown, beforeShot: ctx.shot.url.path, result: nil, error: error.localizedDescription))
                     scheduleCursorHide()
                     let failText = notes.joined(separator: "\n") + "\nStopped at the failure."
                     if lookAfter, let (_, fresh) = try? await capture(ctx.windowID.flatMap { Windows.find($0) }) {
+                        flushLogs(afterShot: fresh.shot.url.path)
                         var out: [String: Any] = ["text": failText, "image_path": fresh.shot.url.path]
                         if includeImage {
                             out["image"] = (try? Data(contentsOf: fresh.shot.url))?.base64EncodedString() ?? ""
                         }
                         return out
                     }
+                    flushLogs(afterShot: nil)
                     return ["text": failText + " Call hands_look to see the window now."]
                 }
             }
@@ -318,9 +384,11 @@ final class ToolHost {
         }
         scheduleCursorHide()
         if lookAfter {
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            let settleNs: UInt64 = (!dryRun && ActionRunner.isContinuity(ctx.pid)) ? 320_000_000 : 180_000_000
+            try? await Task.sleep(nanoseconds: settleNs)
             let targetWin = ctx.windowID.flatMap { Windows.find($0) }
             if let (_, fresh) = try? await capture(targetWin) {
+                flushLogs(afterShot: fresh.shot.url.path)
                 var text = notes.joined(separator: "\n") + "\n"
                 if !fresh.items.isEmpty {
                     text += "Updated elements:\n"
@@ -338,6 +406,7 @@ final class ToolHost {
                 return out
             }
         }
+        flushLogs(afterShot: nil)
         return ["text": notes.joined(separator: "\n") + "\nElement ids are now stale; call hands_look to check the result."]
     }
 
@@ -423,6 +492,7 @@ enum MCPBridge {
             "to": ["type": "integer", "description": "drag: element id to drop on"],
             "x2": ["type": "number", "description": "drag: drop point, screenshot pixels"], "y2": ["type": "number"],
             "ms": ["type": "number", "description": "wait: duration in milliseconds (100-5000)"],
+            "confirmed": ["type": "boolean", "description": "Set true ONLY after explicit user confirmation for forbidden commit actions (Share/Post/Publish/Send/Delete/Discard/Pay)"],
         ],
     ]
 
@@ -449,7 +519,11 @@ enum MCPBridge {
              "inputSchema": ["type": "object", "properties": target]],
             ["name": "hands_act", "description": "Do actions in a window in the background without moving the user's mouse: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait. Automatically returns a fresh screenshot and updated element ids after the actions run — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; batch multiple actions in one call whenever possible. Coordinates are pixels of the latest screenshot of that window.",
              "inputSchema": ["type": "object", "required": ["actions"],
-                             "properties": target.merging(["actions": ["type": "array", "items": actionSchema], "look_after": ["type": "boolean", "description": "Return a fresh screenshot and elements after actions finish (default true)."]]) { a, _ in a }]],
+                             "properties": target.merging([
+                                "actions": ["type": "array", "items": actionSchema],
+                                "look_after": ["type": "boolean", "description": "Return a fresh screenshot and elements after actions finish (default true)."],
+                                "dry_run": ["type": "boolean", "description": "Validate window bounds, Accessibility trust, and forbidden-button guards without posting HID/AX events (default false)."],
+                             ]) { a, _ in a }]],
             ["name": "hands_open_app", "description": "Open an app in the background (it doesn't come in front of the user's work) and return its windows.",
              "inputSchema": ["type": "object", "required": ["name"], "properties": ["name": ["type": "string"]]]],
             ["name": "hands_draw", "description": "Draw on the user's screen to show them something: rings, boxes, circles, underlines, arrows, notes. Optional spoken-style caption in the Hands bubble.",
@@ -818,7 +892,7 @@ enum CLIBridge {
     Usage:
       hands windows
       hands look [--window <id> | --app <name>] [--out <path>]
-      hands act  [--window <id> | --app <name>] [--actions <json> | <json>]
+      hands act  [--window <id> | --app <name>] [--dry-run] [--actions <json> | <json>]
       hands open-app <name>
       hands draw [--window <id> | --app <name>] [--marks <json> | <json>] [--say <text>] [--seconds <n>]
       hands say  <text> [--speak]
@@ -902,6 +976,9 @@ enum CLIBridge {
             }
             toolArgs["actions"] = actions
             toolArgs["include_image"] = false
+            if parsed.flags.contains("dry-run") || parsed.flags.contains("dry_run") {
+                toolArgs["dry_run"] = true
+            }
         case "draw":
             tool = "draw"
             let rawJSON = parsed.values["marks"] ?? parsed.positional.first ?? readStdinIfPiped()
@@ -959,7 +1036,7 @@ enum CLIBridge {
         var positional: [String] = []
     }
 
-    private static let boolFlags: Set<String> = ["json", "speak"]
+    private static let boolFlags: Set<String> = ["json", "speak", "dry-run", "dry_run"]
 
     private static func parseFlags(_ args: [String]) -> ParsedFlags {
         var out = ParsedFlags()
