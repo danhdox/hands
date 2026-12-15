@@ -12,6 +12,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var panelKey: HotKey?                  // ⌃⌥Space opens the panel
     private let modifierHold = ModifierHold()      // hold ⌘⌥ to talk
     private var escKey: HotKey?
+    private var escMonitors: [Any] = []
+    private var lastEsc: Date?
     private var listening = false
     private var targetApp: NSRunningApplication?
 
@@ -48,6 +50,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Config.refreshAgyModels()
         panel.onSubmit = { [weak self] text in self?.route(text) }
         panel.onStop = { [weak self] agent in self?.stop(agent) }
+
+        // Esc twice within a second stops every agent. Watched, never swallowed: Esc stays the user's key.
+        let onEsc: (NSEvent) -> Void = { [weak self] e in
+            guard e.keyCode == 53, !e.isARepeat else { return }
+            DispatchQueue.main.async { self?.escPressed() }
+        }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: onEsc) { escMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { onEsc($0); return $0 }) { escMonitors.append(l) }
 
         modifierHold.onStart = { [weak self] in self?.startListening() }
         modifierHold.onEnd = { [weak self] in self?.finishListening() }
@@ -91,6 +101,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.targetApp = NSWorkspace.shared.frontmostApplication
                 self?.route(task)
             }
+        }
+        // `--then <seconds> "words"` says more words later, as if spoken (to test talking over an agent).
+        for i in args.indices where args[i] == "--then" && i + 2 < args.count {
+            let delay = Double(args[i + 1]) ?? 3, words = args[i + 2]
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.route(words) }
         }
         if args.contains("--panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() }
@@ -353,13 +368,55 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Agents
 
-    /// Sends the user's words where they belong: to an agent waiting on their answer, else a new agent.
+    private func escPressed() {
+        let now = Date()
+        defer { lastEsc = now }
+        guard let last = lastEsc, now.timeIntervalSince(last) < 1.0, !store.active.isEmpty else { return }
+        lastEsc = nil
+        let n = store.active.count
+        store.active.forEach(stop)
+        hud.show("Hands", n == 1 ? "Stopped." : "Stopped all \(n) agents.", autoHideAfter: 2)
+    }
+
+    /// "stop", "cancel", "never mind": said on its own while an agent works.
+    static func isStopWord(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        return ["stop", "stop it", "stop that", "cancel", "cancel that", "never mind", "nevermind", "hands stop", "stop hands"].contains(t)
+    }
+
+    /// Words that correct the task in progress rather than start a new one ("no, the other one", "actually…").
+    static func isCorrection(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        let cues = ["no", "nope", "wait", "actually", "instead", "rather", "not ", "don't", "do not", "hold on", "sorry",
+                    "i meant", "i mean", "the other", "go back", "undo", "oops", "make it", "change it", "slower", "faster", "keep going", "continue"]
+        return cues.contains { cue in
+            if cue.hasSuffix(" ") { return t.hasPrefix(cue) }
+            guard t.hasPrefix(cue) else { return false }
+            let rest = t.dropFirst(cue.count)
+            return rest.isEmpty || rest.first.map { !$0.isLetter } == true
+        }
+    }
+
+    /// Sends the user's words where they belong: "stop" to the newest agent, an answer to an agent waiting
+    /// on one, a correction to the agent that's working (talking over it), else a new agent.
     private func route(_ text: String) {
+        let working = store.active.filter { $0.phase == .thinking || $0.phase == .working }
+        if Self.isStopWord(text), let newest = store.active.last {
+            stop(newest)
+            hud.show("Hands", "Stopped.", autoHideAfter: 2)
+            return
+        }
         if let waiting = store.agents.last(where: { $0.phase == .waiting }) {
             hud.show("Thinking", text)
             hudOwner = waiting.id
             waiting.clearMarks()
             waiting.answer(text)
+            return
+        }
+        if Self.isCorrection(text), let agent = working.last {
+            hud.show("Changing course", text, autoHideAfter: 2)
+            agent.clearMarks()
+            agent.steer(text)
             return
         }
         let app = targetApp ?? NSWorkspace.shared.frontmostApplication

@@ -35,6 +35,7 @@ struct Situation {
 /// or an OpenAI-compatible HTTP API). One Brain per agent.
 final class Brain {
     private var process: Process?
+    private var claude: ClaudeStream?
     private var session: String?
     private var apiMessages: [[String: Any]] = []
     private let lock = NSLock()
@@ -43,12 +44,14 @@ final class Brain {
         lock.withLock {
             process?.terminate()
             process = nil
+            claude?.close()   // fails the step in flight; the next ask resumes the same conversation
+            claude = nil
         }
     }
 
     static let systemPrompt = """
     You are Hands, the user's assistant on their Mac. Several Hands agents can run at once, each in its own window, sharing one history. You see a screenshot and can SHOW the user where to go or DO it for them.
-    - Always Read the screenshot file first.
+    - Always look at the screenshot first (attached to the message, or Read the file path given).
     - If he asks how or where ("how do I", "where is"), show: put the next step in `say` and point or draw with `marks`; no actions.
     - Marks: click (a ring on a spot), box (around an area), circle (loose circle around an area), underline (under text), arrow (from x,y to x2,y2), note (a caption). Use element ids or screenshot pixels.
     - If he asks you to do something, act: return `actions` for this screen (at most 6), then you'll get a fresh screenshot. Set `done` true when the task is finished or you're stuck.
@@ -83,7 +86,7 @@ final class Brain {
     "to":{"type":"integer"},"x2":{"type":"number"},"y2":{"type":"number"}}}}}}
     """
 
-    @MainActor static func buildPrompt(question: String, shot: Shot?, elements: [AXItem], situation: Situation, firstStep: Bool) -> String {
+    @MainActor static func buildPrompt(question: String, shot: Shot?, elements: [AXItem], situation: Situation, firstStep: Bool, imageAttached: Bool = false) -> String {
         var p = "\(question)\n\n"
         p += "You are Hands #\(situation.agent), working in \(situation.appName)"
         if !situation.windowTitle.isEmpty { p += ", window \"\(situation.windowTitle)\"" }
@@ -109,7 +112,9 @@ final class Brain {
         }
         if let shot {
             let what = shot.windowOnly ? "just your window" : "the whole display"
-            p += "\nScreenshot of \(what): \(shot.url.path) (\(Int(shot.pixelSize.width))x\(Int(shot.pixelSize.height)) pixels). Read it first.\n"
+            p += imageAttached
+                ? "\nThe screenshot of \(what) is attached (\(Int(shot.pixelSize.width))x\(Int(shot.pixelSize.height)) pixels).\n"
+                : "\nScreenshot of \(what): \(shot.url.path) (\(Int(shot.pixelSize.width))x\(Int(shot.pixelSize.height)) pixels). Read it first.\n"
             if elements.isEmpty {
                 p += "No accessibility elements available; use screenshot coordinates.\n"
             } else {
@@ -124,10 +129,11 @@ final class Brain {
     }
 
     @MainActor func ask(question: String, shot: Shot?, elements: [AXItem], situation: Situation) async throws -> Reply {
-        let prompt = Brain.buildPrompt(question: question, shot: shot, elements: elements, situation: situation, firstStep: session == nil && apiMessages.isEmpty)
+        let prompt = Brain.buildPrompt(question: question, shot: shot, elements: elements, situation: situation,
+                                       firstStep: session == nil && apiMessages.isEmpty, imageAttached: Config.backend == .claude)
         switch Config.backend {
         case .claude:
-            return try await askClaude(prompt: prompt)
+            return try await askClaude(prompt: prompt, shot: shot)
         case .agy:
             return try await askAgy(prompt: prompt)
         case .codex:
@@ -139,30 +145,54 @@ final class Brain {
         }
     }
 
-    @MainActor private func askClaude(prompt: String) async throws -> Reply {
-        var args = [
-            "-p", prompt,
-            "--model", Config.model,
-            "--output-format", "stream-json", "--verbose",
-            "--json-schema", Brain.schema,
-            "--append-system-prompt", Brain.systemPrompt,
-            "--allowedTools", "Read,Glob,Grep",
-            "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent",
-            "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
-        ]
-        if let session { args += ["--resume", session] }
-
-        let (output, errData, status) = try await runProcess(executable: Config.claudePath, args: args, name: "Claude Code")
+    /// Claude Code stays running for the whole task: each step is one message on its input, with the
+    /// screenshot attached, so there's no process start or screenshot file read per step
+    /// (about 2.5x faster per step than a fresh `claude -p` each time).
+    @MainActor private func askClaude(prompt: String, shot: Shot?) async throws -> Reply {
+        let stream = lock.withLock { () -> ClaudeStream in
+            if let s = claude, s.isRunning { return s }
+            var args = [
+                "-p", "--input-format", "stream-json",
+                "--model", Config.model,
+                "--output-format", "stream-json", "--verbose",
+                "--json-schema", Brain.schema,
+                "--append-system-prompt", Brain.systemPrompt,
+                "--allowedTools", "Read,Glob,Grep",
+                "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent",
+                "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
+            ]
+            if let session { args += ["--resume", session] }   // picks up after a stop, steer or idle close
+            let s = ClaudeStream(executable: Config.claudePath, args: args, env: Brain.childEnvironment())
+            claude = s
+            return s
+        }
+        var content: [[String: Any]] = []
+        if let shot, let data = try? Data(contentsOf: shot.url) {
+            content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data.base64EncodedString()]])
+        }
+        content.append(["type": "text", "text": prompt])
+        let lines = try await stream.send(["type": "user", "message": ["role": "user", "content": content]])
         let reply: Reply, sessionID: String?
-        do { (reply, sessionID) = try Brain.parseStreamJSON(output, assistantName: "Claude Code") }
+        do { (reply, sessionID) = try Brain.parseStreamJSON(Data(lines.joined(separator: "\n").utf8), assistantName: "Claude Code") }
         catch {
-            // Say why: the tail of what Claude Code printed, so a failure is never just "no answer".
-            let why = String(decoding: errData, as: UTF8.self).split(separator: "\n").suffix(3).joined(separator: " ")
-            NSLog("Hands: Claude Code exit %d, %d bytes out, stderr: %@", status, output.count, why)
-            throw HandsError.message(why.isEmpty ? "Claude Code returned no answer (exit \(status))." : "Claude Code: \(why.prefix(200))")
+            let why = stream.stderrTail()
+            NSLog("Hands: Claude Code gave no result, stderr: %@", why)
+            throw HandsError.message(why.isEmpty ? "Claude Code returned no answer." : "Claude Code: \(why.prefix(200))")
         }
         if let sessionID { session = sessionID }
         return reply
+    }
+
+    /// Ends the running Claude Code process (the conversation can still resume later).
+    func close() {
+        lock.withLock { claude?.close(); claude = nil }
+    }
+
+    static func childEnvironment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+        for k in env.keys where k.hasPrefix("CLAUDECODE") || k.hasPrefix("CLAUDE_CODE_") { env[k] = nil }
+        return env
     }
 
     @MainActor private func askAgy(prompt: String) async throws -> Reply {
@@ -396,5 +426,112 @@ final class Brain {
     static func decodeLoose(_ s: String) -> Reply? {
         guard let start = s.firstIndex(of: "{"), let end = s.lastIndex(of: "}") else { return nil }
         return try? JSONDecoder().decode(Reply.self, from: Data(s[start...end].utf8))
+    }
+}
+
+/// One long-running `claude -p --input-format stream-json` process. Each `send` writes one user
+/// message and waits for that turn's `result` event; output lines are read on a background thread.
+final class ClaudeStream: @unchecked Sendable {
+    private let proc = Process()
+    private let input = Pipe()
+    private let lock = NSLock()
+    private var buffer: [String] = []
+    private var waiter: CheckedContinuation<[String], Error>?
+    private var errTail: [String] = []
+    private var closed = false
+    private var idle: DispatchWorkItem?
+
+    init(executable: String, args: [String], env: [String: String]) {
+        signal(SIGPIPE, SIG_IGN)   // a write to a Claude Code that just quit must fail, not end Hands
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = args
+        proc.environment = env
+        proc.currentDirectoryURL = Config.supportDir
+        let out = Pipe(), err = Pipe()
+        proc.standardInput = input
+        proc.standardOutput = out
+        proc.standardError = err
+        proc.terminationHandler = { [weak self] _ in self?.fail(HandsError.message("Stopped.")) }
+        do { try proc.run() } catch {
+            closed = true
+            return
+        }
+        Thread.detachNewThread { [weak self] in
+            var pending = Data()
+            let h = out.fileHandleForReading
+            while true {
+                let chunk = h.availableData
+                if chunk.isEmpty { break }
+                pending.append(chunk)
+                while let nl = pending.firstIndex(of: 0x0A) {
+                    let line = String(decoding: pending[pending.startIndex..<nl], as: UTF8.self)
+                    pending.removeSubrange(pending.startIndex...nl)
+                    self?.receive(line)
+                }
+            }
+        }
+        Thread.detachNewThread { [weak self] in
+            let h = err.fileHandleForReading
+            while true {
+                let chunk = h.availableData
+                if chunk.isEmpty { break }
+                let text = String(decoding: chunk, as: UTF8.self)
+                self?.lock.withLock { self?.errTail = Array(((self?.errTail ?? []) + text.split(separator: "\n").map(String.init)).suffix(4)) }
+            }
+        }
+    }
+
+    var isRunning: Bool { lock.withLock { !closed } && proc.isRunning }
+
+    func stderrTail() -> String { lock.withLock { errTail.joined(separator: " ") } }
+
+    func send(_ message: [String: Any], timeout: TimeInterval = 120) async throws -> [String] {
+        guard isRunning else { throw HandsError.message("Couldn't start Claude Code at \(proc.executableURL?.path ?? "claude").") }
+        let data = try JSONSerialization.data(withJSONObject: message) + Data([0x0A])
+        return try await withCheckedThrowingContinuation { c in
+            lock.withLock {
+                idle?.cancel()
+                buffer = []
+                waiter = c
+            }
+            do { try input.fileHandleForWriting.write(contentsOf: data) } catch { fail(HandsError.message("Stopped.")); return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+                guard let self, self.lock.withLock({ self.waiter != nil }) else { return }
+                self.close()
+            }
+        }
+    }
+
+    private func receive(_ line: String) {
+        var done: (CheckedContinuation<[String], Error>, [String])?
+        lock.withLock {
+            buffer.append(line)
+            if line.contains("\"type\":\"result\""), let w = waiter {
+                done = (w, buffer)
+                waiter = nil
+                buffer = []
+                // Nobody needs it after a couple of idle minutes; the conversation resumes if they do.
+                let item = DispatchWorkItem { [weak self] in self?.close() }
+                idle = item
+                DispatchQueue.global().asyncAfter(deadline: .now() + 180, execute: item)
+            }
+        }
+        if let (w, lines) = done { w.resume(returning: lines) }
+    }
+
+    private func fail(_ error: Error) {
+        let w = lock.withLock { () -> CheckedContinuation<[String], Error>? in
+            closed = true
+            defer { waiter = nil }
+            return waiter
+        }
+        w?.resume(throwing: error)
+    }
+
+    func close() {
+        lock.withLock { idle?.cancel(); idle = nil }
+        try? input.fileHandleForWriting.close()
+        if proc.isRunning { proc.terminate() }
+        fail(HandsError.message("Stopped."))
     }
 }

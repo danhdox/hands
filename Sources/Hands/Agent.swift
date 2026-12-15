@@ -71,6 +71,17 @@ final class Agent: ObservableObject, Identifiable {
         finish(.stopped, "Stopped")
     }
 
+    /// The user talked over a working agent: drop the step in flight and re-plan with their words,
+    /// in the same conversation.
+    func steer(_ text: String) {
+        History.shared.add(.user, text, agent: id)
+        job?.cancel()
+        brain.cancel()
+        status = "Changing course"
+        cursor.say(text)
+        run("The user interrupted you while you worked (speech transcript, may have errors): \"\(text)\". Their words win over your plan: look at the screen again and continue the task their way. If they asked a question, answer it.")
+    }
+
     func clearMarks() { overlay.clear() }
 
     /// Shows the agent's reply or question beside its own pointer, at its work (or the first mark),
@@ -88,6 +99,7 @@ final class Agent: ObservableObject, Identifiable {
     private func finish(_ phase: Phase, _ status: String) {
         self.phase = phase
         self.status = status
+        brain.close()   // the conversation is saved; nothing is kept running for a finished agent
         if phase == .stopped { cursor.hide() }   // otherwise the reply is shown at the cursor first
     }
 
@@ -181,9 +193,10 @@ final class Agent: ObservableObject, Identifiable {
             finish(.done, msg)
             onReport?(self, msg, [], .finished)
         } catch is CancellationError {
-            // stop() already updated the state.
+            // stop() or steer() already updated the state.
         } catch {
-            guard phase != .stopped else { return }
+            // A stop or steer ends the step in flight with an error; that's not a failure to report.
+            guard phase != .stopped, !Task.isCancelled else { return }
             NSLog("Hands #%d error: %@", id, error.localizedDescription)
             History.shared.add(.hands, error.localizedDescription, agent: id)
             finish(.failed, error.localizedDescription)

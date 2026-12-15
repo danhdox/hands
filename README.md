@@ -14,6 +14,7 @@ It's a small native menu-bar app. By default it runs on your own signed-in [Clau
 - **Several agents at once.** Every request starts its own agent, with its own coloured pointer. Agents can work in windows that are covered or on other desktops.
 - **Shared memory.** All agents share one history, so "do the same in the other window" or "send it" makes sense to them.
 - **Asks before it matters.** Before sending, deleting, submitting or changing settings, the agent asks you, and your next words go to that agent.
+- **Talk over it.** While an agent works, start with a correction ("no…", "wait…", "actually…", "instead…", "the other one…") and it drops the step it's on and carries on your way. Say "stop" to stop it, or press **Esc twice** to stop every agent. Anything else starts a new agent alongside.
 - **Claude Code can use it too.** Hands includes an MCP server, so Claude Code sessions can look at and work in your Mac's apps with the same background tools.
 
 ## Safety
@@ -112,7 +113,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 - **Some menu commands only work with the app in front.** Hands turns shortcuts into their menu items, and does close, minimise, zoom and full screen with the window's own controls. A command the app greys out in the background (Save, for example) is reported as not done, never claimed.
 - **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. Sliders are set through accessibility instead. **Hover** isn't supported.
 - **Clicks and scrolls are checked.** Hands hovers and clicks like a mouse, scrolls with wheel clicks, then with the scroll bar, then trackpad-style, and compares the window before and after. It says so when nothing changed.
-- **Each step takes a few seconds**, because each one is a fresh assistant run.
+- **Each step takes a second or two with Claude.** Claude Code stays running for the whole task and gets each screenshot attached, rather than starting again for every step. Other assistants still start a fresh run per step, which takes a few seconds.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
 
