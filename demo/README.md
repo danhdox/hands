@@ -29,6 +29,14 @@ python3 sound2.py score2.wav
 ffmpeg -i hands-launch.mp4 -i score2.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest hands-launch-sound.mp4
 ```
 
+## `film3.html`: talk over it (15 s)
+Shows talking over a working agent. You ask for Lucia's at 7. Claude picks 7:00 and heads for Reserve. You say "no, make it 8", the beat drops out and your words land as hits, and the pointer stops. It changes course, books 8:00 and adds it to Calendar. Then three agents are working, you press esc twice, and they all stop. `sound3.py` scores it on the same 120 bpm grid.
+```bash
+SUB=6 node render.js . film3.html hands-talk.mp4 15 1920 1080 30
+python3 sound3.py score3.wav
+ffmpeg -i hands-talk.mp4 -i score3.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest hands-talk-sound.mp4
+```
+
 ## `demo.html`: the first 31-second film
 
 `demo.html` is the whole 31-second film. Its motion is one paused [GSAP](https://gsap.com) timeline: `window.render(t)` seeks it to `t`, then paints the few things that are pure functions of time (typing, the waveform, the calculator display). GSAP's own clock is switched off and nothing is random, so any frame can be rendered on its own and always comes out the same.
