@@ -187,6 +187,12 @@ enum Config {
     /// Most act-then-look rounds for one request, so a confused run can't go on forever.
     static let maxActSteps = 8
 
+    /// Plan the first step from the words so far while the user is still talking (Claude only).
+    static var planWhileTalking: Bool {
+        get { d.object(forKey: "planWhileTalking") as? Bool ?? true }
+        set { d.set(newValue, forKey: "planWhileTalking") }
+    }
+
     /// Follow-up questions within this window continue the same conversation.
     static let followUpWindow: TimeInterval = 180
 

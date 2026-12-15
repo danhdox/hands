@@ -13,6 +13,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let modifierHold = ModifierHold()      // hold ⌘⌥ to talk
     private var escKey: HotKey?
     private var escMonitors: [Any] = []
+    // Planning ahead while the user talks: Claude Code is started when they start talking, and once their
+    // words settle the first step is planned, so it's ready (or nearly) when they let go.
+    private var draft: Agent?
+    private var warmBrain: Brain?
+    private var settle: DispatchWorkItem?
+    private var draftsThisTurn = 0
     private var lastEsc: Date?
     private var listening = false
     private var targetApp: NSRunningApplication?
@@ -64,6 +70,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         listener.onPartial = { [weak self] text in
             guard let self, self.listening else { return }
             self.hud.show("Listening", text)
+            self.wordsChanged(text)
         }
         listener.onLevel = { [weak self] level in
             guard let self, self.listening else { return }
@@ -106,6 +113,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for i in args.indices where args[i] == "--then" && i + 2 < args.count {
             let delay = Double(args[i + 1]) ?? 3, words = args[i + 2]
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.route(words) }
+        }
+        // `--speak "words"` plays words in as if spoken (a word every 0.25 s, then let go), to test planning
+        // while talking; it prints how long after letting go the first action started.
+        if let i = args.firstIndex(of: "--speak"), i + 1 < args.count {
+            let words = args[i + 1].split(separator: " ").map(String.init)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                self.targetApp = NSWorkspace.shared.frontmostApplication
+                self.listening = true
+                self.draftsThisTurn = 0
+                if Config.backend == .claude, Config.planWhileTalking { let b = Brain(); b.warm(); self.warmBrain = b }
+                for n in 1...words.count {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 * Double(n)) { [weak self] in
+                        self?.wordsChanged(words.prefix(n).joined(separator: " "))
+                    }
+                }
+                // A short pause, then let go; the listener takes up to 1.2 s more to settle the last words.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 * Double(words.count) + 0.4) { [weak self] in
+                    guard let self else { return }
+                    let letGo = Date()
+                    self.listening = false
+                    self.settle?.cancel()
+                    self.planAhead(words.joined(separator: " "))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                        guard let self else { return }
+                        self.settle?.cancel()
+                        self.route(words.joined(separator: " "))
+                        guard let agent = self.store.agents.last else { return }
+                        var timed = false
+                        self.watchers[-1] = agent.$status.sink { status in
+                            guard !timed, agent.phase == .working || !agent.isActive else { return }
+                            timed = true
+                            FileHandle.standardError.write(Data(String(format: "SPEAK-TIMING first action %.2fs after letting go (plan ahead %@)\n",
+                                Date().timeIntervalSince(letGo), Config.planWhileTalking ? "on" : "off").utf8))
+                        }
+                    }
+                }
+            }
         }
         if args.contains("--panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() }
@@ -327,6 +372,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             speaker.stop()
             try listener.start()
             listening = true
+            dropDraft()
+            draftsThisTurn = 0
+            if Config.backend == .claude, Config.planWhileTalking {
+                let brain = Brain()
+                brain.warm()
+                warmBrain = brain
+            }
             hudOwner = nil
             updateIcon()
             // Esc cancels, only while listening, so the key stays the user's otherwise.
@@ -345,9 +397,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         escKey = nil
         updateIcon()
         hud.show("Thinking", listener.transcript)
+        // Plan from what's been heard while the recogniser settles the last words (about a second).
+        settle?.cancel()
+        planAhead(listener.transcript)
         Task { @MainActor in
             let text = await listener.stop().trimmingCharacters(in: .whitespacesAndNewlines)
+            settle?.cancel()
             if text.isEmpty {
+                dropDraft()
                 hud.show("Hands", "I didn't catch that.", autoHideAfter: 2)
             } else {
                 route(text)
@@ -361,9 +418,66 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         listening = false
         escKey = nil
         listener.cancel()
+        dropDraft()
         hud.hide()
         updateIcon()
         flushReports()
+    }
+
+    // MARK: Planning while the user talks
+
+    /// After the words stop changing for a moment, plan the first step from them (at most 3 times per turn).
+    private func wordsChanged(_ text: String) {
+        settle?.cancel()
+        guard Config.backend == .claude, Config.planWhileTalking else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.listening else { return }
+            self.planAhead(text)
+        }
+        settle = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: item)
+    }
+
+    /// Plans the first step from these words (at most 3 times per turn), unless it already is.
+    private func planAhead(_ text: String) {
+        guard Config.backend == .claude, Config.planWhileTalking else { return }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.split(separator: " ").count >= 3, draftsThisTurn < 3, wouldStartNewAgent(words),
+              !(draft?.preparedWords.map { Agent.sameWords($0, words) } ?? false) else { return }
+        draftsThisTurn += 1
+        if draft == nil {
+            let app = targetApp
+            draft = Agent(id: nextAgentID, task: words, app: app?.processIdentifier == getpid() ? nil : app,
+                          color: nextColor(), brain: warmBrain ?? Brain())
+            warmBrain = nil
+        }
+        NSLog("Hands: planning ahead from \"%@\"", words)
+        draft?.prepare(words)
+    }
+
+    /// True when these words would start a new agent (not answer, steer or stop one).
+    private func wouldStartNewAgent(_ text: String) -> Bool {
+        if Self.isStopWord(text), !store.active.isEmpty { return false }
+        if store.agents.contains(where: { $0.phase == .waiting }) { return false }
+        if Self.isCorrection(text), store.active.contains(where: { $0.phase == .thinking || $0.phase == .working }) { return false }
+        return true
+    }
+
+    private func dropDraft() {
+        settle?.cancel()
+        draft?.discard()
+        draft = nil
+        warmBrain?.close()
+        warmBrain = nil
+    }
+
+    /// The agent's colour: its assistant's, shifted so agents on screen together never look alike.
+    private func nextColor() -> NSColor {
+        let brand = AgentIdentity.forBackend(Config.backend).color
+        let taken = store.active.map(\.color)
+        var color = brand
+        for n in 0..<12 where taken.contains(where: { $0.isClose(to: color) }) { color = brand.shiftedHue(by: 0.09 * Double(n + 1)) }
+        return color
     }
 
     // MARK: Agents
@@ -400,6 +514,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Sends the user's words where they belong: "stop" to the newest agent, an answer to an agent waiting
     /// on one, a correction to the agent that's working (talking over it), else a new agent.
     private func route(_ text: String) {
+        // A plan made while they talked only fits a new agent; anything else throws it away.
+        let draft = self.draft
+        self.draft = nil
+        if let d = draft, !wouldStartNewAgent(text) { d.discard(); warmBrain?.close(); warmBrain = nil }
+        let draftToUse = wouldStartNewAgent(text) ? draft : nil
         let working = store.active.filter { $0.phase == .thinking || $0.phase == .working }
         if Self.isStopWord(text), let newest = store.active.last {
             stop(newest)
@@ -420,13 +539,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let app = targetApp ?? NSWorkspace.shared.frontmostApplication
-        // The agent wears its assistant's colour (Claude orange, Codex green…). Agents on screen
-        // together get shifted shades of it, so no two look alike.
-        let brand = AgentIdentity.forBackend(Config.backend).color
-        let taken = store.active.map(\.color)
-        var color = brand
-        for n in 0..<12 where taken.contains(where: { $0.isClose(to: color) }) { color = brand.shiftedHue(by: 0.09 * Double(n + 1)) }
-        let agent = Agent(id: nextAgentID, task: text, app: app?.processIdentifier == getpid() ? nil : app, color: color)
+        // The agent wears its assistant's colour (Claude orange, Codex green…), shifted when others are on screen.
+        let agent = draftToUse ?? Agent(id: nextAgentID, task: text, app: app?.processIdentifier == getpid() ? nil : app,
+                                   color: nextColor(), brain: warmBrain)
+        warmBrain = nil
         nextAgentID += 1
         agent.others = { [weak self, weak agent] in
             (self?.store.active ?? []).filter { $0 !== agent }.map(\.summary)
@@ -444,7 +560,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.agents.removeAll { !$0.isActive && $0.started < Date().addingTimeInterval(-3600) }
         hud.show("Thinking", text)
         hudOwner = agent.id
-        agent.start()
+        if draftToUse != nil { agent.start(final: text) } else { agent.start() }
     }
 
     private func stop(_ agent: Agent) {

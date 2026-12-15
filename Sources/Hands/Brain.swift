@@ -145,11 +145,8 @@ final class Brain {
         }
     }
 
-    /// Claude Code stays running for the whole task: each step is one message on its input, with the
-    /// screenshot attached, so there's no process start or screenshot file read per step
-    /// (about 2.5x faster per step than a fresh `claude -p` each time).
-    @MainActor private func askClaude(prompt: String, shot: Shot?) async throws -> Reply {
-        let stream = lock.withLock { () -> ClaudeStream in
+    private func claudeStream() -> ClaudeStream {
+        lock.withLock { () -> ClaudeStream in
             if let s = claude, s.isRunning { return s }
             var args = [
                 "-p", "--input-format", "stream-json",
@@ -166,6 +163,13 @@ final class Brain {
             claude = s
             return s
         }
+    }
+
+    /// Claude Code stays running for the whole task: each step is one message on its input, with the
+    /// screenshot attached, so there's no process start or screenshot file read per step
+    /// (about 2.5x faster per step than a fresh `claude -p` each time).
+    @MainActor private func askClaude(prompt: String, shot: Shot?) async throws -> Reply {
+        let stream = claudeStream()
         var content: [[String: Any]] = []
         if let shot, let data = try? Data(contentsOf: shot.url) {
             content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data.base64EncodedString()]])
@@ -181,6 +185,12 @@ final class Brain {
         }
         if let sessionID { session = sessionID }
         return reply
+    }
+
+    /// Starts Claude Code ahead of the first question, so it's ready when the user stops talking.
+    @MainActor func warm() {
+        guard Config.backend == .claude else { return }
+        _ = claudeStream()
     }
 
     /// Ends the running Claude Code process (the conversation can still resume later).
@@ -456,6 +466,10 @@ final class ClaudeStream: @unchecked Sendable {
             closed = true
             return
         }
+        // Started early (while the user talks) but never asked: don't keep it forever.
+        let item = DispatchWorkItem { [weak self] in self?.close() }
+        idle = item
+        DispatchQueue.global().asyncAfter(deadline: .now() + 180, execute: item)
         Thread.detachNewThread { [weak self] in
             var pending = Data()
             let h = out.fileHandleForReading

@@ -10,7 +10,7 @@ final class Agent: ObservableObject, Identifiable {
     enum Outcome { case answer, question, finished, failed }
 
     let id: Int
-    let task: String
+    private(set) var task: String
     let color: NSColor
     let started = Date()
     @Published private(set) var phase: Phase = .thinking
@@ -18,7 +18,7 @@ final class Agent: ObservableObject, Identifiable {
 
     private(set) var pid: pid_t?
     private(set) var windowID: CGWindowID?
-    private let brain = Brain()
+    private let brain: Brain
     private let overlay = OverlayController()
     private let cursor: AgentCursor
     private var job: Task<Void, Never>?
@@ -31,9 +31,16 @@ final class Agent: ObservableObject, Identifiable {
     /// Agent colours. Claude's own pointer (Claude Code using Hands) is orange, so agents never are.
     static let palette: [NSColor] = [.systemBlue, .systemPink, .systemGreen, .systemPurple, .systemTeal, .systemIndigo, .systemRed]
 
-    init(id: Int, task: String, app: NSRunningApplication?, color: NSColor? = nil) {
+    /// A first step planned from the user's words while they were still talking (see `prepare`).
+    private struct Head { var window: WindowInfo?; var shot: Shot; var items: [AXItem]; var reply: Reply }
+    private var head: Task<Head, Error>?
+    private var headWords = ""
+    private var headDone = false
+
+    init(id: Int, task: String, app: NSRunningApplication?, color: NSColor? = nil, brain: Brain? = nil) {
         self.id = id
         self.task = task
+        self.brain = brain ?? Brain()
         self.color = color ?? Agent.palette[(id - 1) % Agent.palette.count]
         pid = app?.processIdentifier
         if let pid { windowID = Windows.front(of: pid)?.id }
@@ -59,6 +66,60 @@ final class Agent: ObservableObject, Identifiable {
         run("The user said (speech transcript, may have errors): \(task)")
     }
 
+    /// Plans the first step from what the user has said so far, while they're still talking:
+    /// looks at the window and asks the brain, but does nothing on screen until `start(final:)`.
+    func prepare(_ words: String) {
+        head?.cancel()
+        headWords = words
+        headDone = false
+        head = Task { [weak self] in
+            guard let self else { throw CancellationError() }
+            let (window, shot, items, situation) = try await self.observe()
+            let reply = try await self.brain.ask(question: "The user said (speech transcript, may have errors): \(words)",
+                                                 shot: shot, elements: items, situation: situation)
+            self.headDone = true
+            return Head(window: window, shot: shot, items: items, reply: reply)
+        }
+    }
+
+    /// The words the first step is being planned from, if any.
+    var preparedWords: String? { head == nil ? nil : headWords }
+
+    /// Starts with the user's final words. A plan made from the same words is used as it is; one made
+    /// from fewer words is corrected in the same conversation; one still running on other words is dropped.
+    func start(final words: String) {
+        task = words
+        guard head != nil else { return start() }
+        History.shared.add(.user, words, agent: id)
+        if Agent.sameWords(words, headWords) {
+            job?.cancel()
+            job = Task { [weak self] in await self?.loop("", usingHead: true) }
+        } else if headDone {
+            head = nil
+            run("The user kept talking. Their full words (speech transcript, may have errors): \"\(words)\". Plan for that instead of what you planned above.")
+        } else {
+            head?.cancel()
+            head = nil
+            brain.cancel()   // the half-made plan is thrown away; the next ask starts a fresh conversation
+            run("The user said (speech transcript, may have errors): \(words)")
+        }
+    }
+
+    /// Throws away a plan nobody used (the user said something else, or cancelled).
+    func discard() {
+        head?.cancel()
+        head = nil
+        job?.cancel()
+        brain.close()
+    }
+
+    static func sameWords(_ a: String, _ b: String) -> Bool {
+        let norm = { (s: String) in
+            s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        }
+        return norm(a) == norm(b)
+    }
+
     /// The user's answer to this agent's question; continues the same conversation.
     func answer(_ text: String) {
         History.shared.add(.user, text, agent: id)
@@ -66,6 +127,8 @@ final class Agent: ObservableObject, Identifiable {
     }
 
     func stop() {
+        head?.cancel()
+        head = nil
         job?.cancel()
         brain.cancel()
         finish(.stopped, "Stopped")
@@ -105,7 +168,23 @@ final class Agent: ObservableObject, Identifiable {
 
     // MARK: Loop
 
-    private func loop(_ firstPrompt: String) async {
+    /// The agent's window as it is now: a screenshot, its accessibility elements and where it is.
+    private func observe() async throws -> (WindowInfo?, Shot, [AXItem], Situation) {
+        let window = currentWindow()
+        let shot: Shot
+        if let window, !Windows.isFrontmost(window) {
+            shot = try await ScreenGrabber.capture(window: window.id)
+        } else {
+            shot = try await ScreenGrabber.capture(displayAt: window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+        }
+        let items = pid.map { AXSnapshot.collect(pid: $0, within: shot.bounds, window: window?.frame, windowID: window?.id) } ?? []
+        let situation = Situation(agent: id, appName: window?.app ?? appName, windowTitle: window?.title ?? "",
+                                  windowID: window?.id, background: !(window.map(Windows.isFrontmost) ?? true),
+                                  otherAgents: others?() ?? [])
+        return (window, shot, items, situation)
+    }
+
+    private func loop(_ firstPrompt: String, usingHead: Bool = false) async {
         var prompt = firstPrompt
         var failures = 0
         do {
@@ -114,18 +193,17 @@ final class Agent: ObservableObject, Identifiable {
                 phase = step == 0 ? .thinking : .working
                 if step == 0 { status = "Thinking" }
 
-                let window = currentWindow()
-                let shot: Shot
-                if let window, !Windows.isFrontmost(window) {
-                    shot = try await ScreenGrabber.capture(window: window.id)
+                let window: WindowInfo?, shot: Shot, items: [AXItem], reply: Reply
+                if step == 0, usingHead, let head {
+                    // Planned while the user was still talking.
+                    let h = try await head.value
+                    self.head = nil
+                    (window, shot, items, reply) = (h.window, h.shot, h.items, h.reply)
                 } else {
-                    shot = try await ScreenGrabber.capture(displayAt: window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+                    let situation: Situation
+                    (window, shot, items, situation) = try await observe()
+                    reply = try await brain.ask(question: prompt, shot: shot, elements: items, situation: situation)
                 }
-                let items = pid.map { AXSnapshot.collect(pid: $0, within: shot.bounds, window: window?.frame, windowID: window?.id) } ?? []
-                let situation = Situation(agent: id, appName: window?.app ?? appName, windowTitle: window?.title ?? "",
-                                          windowID: window?.id, background: !(window.map(Windows.isFrontmost) ?? true),
-                                          otherAgents: others?() ?? [])
-                let reply = try await brain.ask(question: prompt, shot: shot, elements: items, situation: situation)
                 try Task.checkCancellation()
                 NSLog("Hands #%d step %d: %@ actions=%d done=%@", id, step, reply.say, reply.actions?.count ?? 0, String(describing: reply.done))
 

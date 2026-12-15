@@ -113,7 +113,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 - **Some menu commands only work with the app in front.** Hands turns shortcuts into their menu items, and does close, minimise, zoom and full screen with the window's own controls. A command the app greys out in the background (Save, for example) is reported as not done, never claimed.
 - **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. Sliders are set through accessibility instead. **Hover** isn't supported.
 - **Clicks and scrolls are checked.** Hands hovers and clicks like a mouse, scrolls with wheel clicks, then with the scroll bar, then trackpad-style, and compares the window before and after. It says so when nothing changed.
-- **Each step takes a second or two with Claude.** Claude Code stays running for the whole task and gets each screenshot attached, rather than starting again for every step. Other assistants still start a fresh run per step, which takes a few seconds.
+- **Each step takes a second or two with Claude.** Claude Code stays running for the whole task and gets each screenshot attached, rather than starting again for every step. Other assistants still start a fresh run per step, which takes a few seconds. While you're still talking, Hands starts Claude Code and plans the first step from the words so far, so the first action comes about 2 seconds sooner after you let go (turn off with `defaults write com.andrewdo.hands planWhileTalking -bool false`).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
 
