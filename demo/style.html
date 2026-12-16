@@ -1,0 +1,179 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Hands: style test</title>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #f3f3f5; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; color: #111; }
+  .scene { position: absolute; inset: 0; overflow: hidden; visibility: hidden; }
+  .abs { position: absolute; left: 0; top: 0; }
+
+  /* 1: the MacBook */
+  #s1 { background: radial-gradient(1400px 900px at 50% 38%, #ffffff 0%, #f1f1f4 55%, #e6e6ea 100%); }
+  #rig { position: absolute; left: 960px; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+  #lidWrap { position: absolute; left: -560px; top: 150px; width: 1120px; height: 724px; perspective: 2600px; perspective-origin: 50% -30%; }
+  #lid { position: absolute; inset: 0; transform-origin: 50% 100%; transform-style: preserve-3d; }
+  #lidFront, #lidBack { position: absolute; inset: 0; border-radius: 34px 34px 6px 6px; backface-visibility: hidden; }
+  #lidFront { background: linear-gradient(180deg, #d9dade 0%, #c3c4c9 100%); padding: 5px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.18); }
+  #bezel { position: absolute; inset: 5px; border-radius: 30px 30px 3px 3px; background: #050506; overflow: hidden; }
+  #screen { position: absolute; left: 20px; right: 20px; top: 20px; bottom: 24px; border-radius: 12px 12px 2px 2px; overflow: hidden;
+            background: linear-gradient(160deg, #2b3247 0%, #1a1f2d 55%, #0e1017 100%); }
+  #notch { position: absolute; left: 50%; top: 0; width: 170px; height: 30px; margin-left: -85px; background: #050506; border-radius: 0 0 14px 14px; z-index: 5; }
+  #glare { position: absolute; inset: 0; background: linear-gradient(115deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 38%); pointer-events: none; z-index: 6; }
+  #lidBack { transform: rotateX(180deg); background: linear-gradient(0deg, #cfd0d4, #bdbec3); box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+  #base { position: absolute; left: -640px; top: 868px; width: 1280px; height: 30px; border-radius: 4px 4px 26px 26px / 4px 4px 22px 22px;
+          background: linear-gradient(180deg, #eeeff1 0%, #d4d5d9 30%, #b1b2b8 75%, #8d8e94 100%); box-shadow: inset 0 1px 0 #fff; }
+  #scoop { position: absolute; left: 50%; top: 0; width: 210px; height: 11px; margin-left: -105px; border-radius: 0 0 12px 12px; background: linear-gradient(180deg, #a4a5ab, #c9cace); }
+  #shadow { position: absolute; left: -620px; top: 884px; width: 1240px; height: 46px; border-radius: 50%; background: rgba(0,0,0,.30); filter: blur(22px); }
+  .mb { position: absolute; left: 0; right: 0; top: 0; height: 22px; background: rgba(15,17,25,.5); display: flex; align-items: center; gap: 14px; padding: 0 14px; font-size: 11px; color: rgba(255,255,255,.9); font-weight: 500; }
+  .win { position: absolute; border-radius: 12px; background: #fff; box-shadow: 0 20px 50px rgba(0,0,0,.45); overflow: hidden; }
+  .win .tb { height: 34px; background: #f3f3f5; border-bottom: 1px solid #e2e2e5; position: relative; }
+  .win .tb i { position: absolute; top: 12px; width: 10px; height: 10px; border-radius: 50%; }
+  .ptr { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .card { position: absolute; left: 52px; top: 14px; white-space: nowrap; font-size: 19px; font-weight: 600; color: #fff; background: rgba(22,22,26,.92); padding: 5px 10px 6px; border-radius: 9px; }
+
+  /* 2: kinetic line */
+  #s2 { background: #fafafa; }
+  #line { position: absolute; left: 0; right: 0; top: 430px; text-align: center; font-size: 210px; font-weight: 700; letter-spacing: -0.05em; line-height: 1; white-space: nowrap; }
+  #line span { display: inline-block; margin: 0 .09em; }
+  #line .hot { color: #E8743B; }
+  .ring { position: absolute; width: 90px; height: 90px; margin: -45px 0 0 -45px; border-radius: 50%; border: 5px solid #E8743B; opacity: 0; }
+
+  /* 3: the orange card, esc esc */
+  #s3 { background: #E8743B; }
+  .key { position: absolute; width: 420px; height: 300px; border-radius: 54px; top: 270px;
+         background: linear-gradient(180deg, #ffffff 0%, #f4f4f6 55%, #e7e7ea 100%);
+         box-shadow: inset 0 2px 0 #fff, inset 0 -16px 0 #cdced3, inset 0 0 0 1px rgba(0,0,0,.06), 0 26px 0 -8px #b7522a, 0 44px 70px rgba(120,40,10,.45); }
+  .key::before { content: ''; position: absolute; left: 16px; right: 16px; top: 12px; bottom: 30px; border-radius: 42px; background: linear-gradient(180deg, #f6f6f8 0%, #ffffff 60%, #fbfbfc 100%); box-shadow: inset 0 3px 8px rgba(0,0,0,.06), 0 1px 0 rgba(255,255,255,.9); }
+  .key b { z-index: 1; }
+  .key b { position: absolute; left: 50px; bottom: 58px; font-size: 64px; font-weight: 500; color: #2a2a2e; letter-spacing: -0.01em; }
+  #stop { position: absolute; left: 0; right: 0; top: 700px; text-align: center; font-size: 120px; font-weight: 700; letter-spacing: -0.045em; color: #fff; white-space: nowrap; }
+  #stop span { display: inline-block; margin: 0 .1em; }
+</style>
+</head>
+<body>
+<div class="scene" id="s1"><div id="rig">
+  <div id="shadow"></div>
+  <div id="lidWrap"><div id="lid">
+    <div id="lidFront"><div id="bezel"><div id="notch"></div><div id="screen">
+      <div class="mb"><b></b><b>Safari</b><span>File</span><span>Edit</span><span>View</span><span>History</span><span style="margin-left:auto">Wed 17 Dec 7:52 PM</span></div>
+      <div class="win" id="w1" style="left:120px;top:70px;width:780px;height:520px">
+        <div class="tb"><i style="left:14px;background:#ff5f57"></i><i style="left:30px;background:#febc2e"></i><i style="left:46px;background:#28c840"></i>
+          <div style="position:absolute;left:250px;top:7px;width:280px;height:20px;border-radius:6px;background:#e6e6e9;font-size:11px;color:#333;text-align:center;line-height:20px">lucias.com</div></div>
+        <div style="position:absolute;left:0;top:35px;width:330px;bottom:0;background:radial-gradient(400px 380px at 30% 75%,#a94c2a,#6a2916 45%,#2a120b)"><div style="position:absolute;left:28px;bottom:36px;font:italic 64px 'New York',Georgia,serif;color:#fff4ea">Lucia’s</div></div>
+        <div style="position:absolute;left:370px;top:70px;font-size:26px;font-weight:700;letter-spacing:-.02em;color:#111">Reserve a table</div>
+        <div id="slots" style="position:absolute;left:370px;top:130px;width:370px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px"></div>
+        <div id="resv" style="position:absolute;left:370px;top:270px;width:370px;height:44px;border-radius:10px;background:#111;color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center">Reserve</div>
+      </div>
+      <div class="ptr" id="p1"><svg width="54" height="54" viewBox="0 0 22 22" style="overflow:visible"><path id="pp" fill="#E8743B" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg><div class="card" id="c1">Booking Lucia’s</div></div>
+    </div><div id="glare"></div></div></div>
+    <div id="lidBack"></div>
+  </div></div>
+  <div id="base"><div id="scoop"></div></div>
+</div></div>
+
+<div class="scene" id="s2"><div id="line"><span>Talk</span><span class="hot">over</span><span>it.</span></div><div class="ring" id="r2"></div>
+  <div class="ptr" id="p2"><svg width="120" height="120" viewBox="0 0 22 22" style="overflow:visible"><path class="pp" fill="#E8743B" stroke="#fff" stroke-width="1.1" stroke-linejoin="round"/></svg></div></div>
+
+<div class="scene" id="s3"><div class="key" id="k1"><b>esc</b></div><div class="key" id="k2"><b>esc</b></div>
+  <div id="stop"><span>Stop</span><span>every</span><span>agent.</span></div></div>
+
+<script type="module">
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const eo = x => 1 - Math.pow(1 - clamp(x), 4);
+const ex = x => { x = clamp(x); return x === 1 ? 1 : 1 - Math.pow(2, -10 * x); };
+const eio = x => { x = clamp(x); return x < .5 ? 4 * x ** 3 : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+// ---------- the shipped pointer shape (PointerShape in the app)
+const OUTLINE = [[2, 2], [19.5, 8.2], [11.4, 11.4], [8.2, 19.5]], RADII = [1.5, 2.4, 2.5, 2.4];
+function roundedPath(pts, radii) {
+  const n = pts.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const s = mid(pts[n - 1], pts[0]);
+  let d = `M${s[0].toFixed(2)} ${s[1].toFixed(2)}`;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    const v1 = [a[0] - p[0], a[1] - p[1]], v2 = [b[0] - p[0], b[1] - p[1]];
+    const l1 = Math.hypot(...v1), l2 = Math.hypot(...v2);
+    const u1 = [v1[0] / l1, v1[1] / l1], u2 = [v2[0] / l2, v2[1] / l2];
+    const ang = Math.acos(clamp(u1[0] * u2[0] + u1[1] * u2[1], -1, 1));
+    const t = radii[i] / Math.tan(ang / 2);
+    const A = [p[0] + u1[0] * t, p[1] + u1[1] * t], B = [p[0] + u2[0] * t, p[1] + u2[1] * t];
+    const cross = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]);
+    d += ` L${A[0].toFixed(2)} ${A[1].toFixed(2)} A${radii[i].toFixed(2)} ${radii[i].toFixed(2)} 0 0 ${cross > 0 ? 1 : 0} ${B[0].toFixed(2)} ${B[1].toFixed(2)}`;
+  }
+  return d + ' Z';
+}
+const PATH = roundedPath(OUTLINE, RADII);
+const $ = id => document.getElementById(id);
+document.querySelectorAll('#pp, .pp').forEach(p => p.setAttribute('d', PATH));
+$('slots').innerHTML = ['6:30','7:00','7:30','8:00','8:30','9:00'].map((s, i) => `<div id="sl${i}" style="height:40px;border-radius:9px;border:1.5px solid #e1e1e4;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;color:#111">${s}</div>`).join('');
+const SC = { s1: [0, 1.5], s2: [1.5, 2.8], s3: [2.8, 4.01] };
+const frameT = t => Math.round(t * 30) / 30;
+
+function render(t) {
+  for (const [id, [a, b]] of Object.entries(SC)) $(id).style.visibility = t >= a && t < b ? 'visible' : 'hidden';
+  if (t < 1.5) {
+    const tc = frameT(t);
+    // lid opens, camera eases in and settles on the screen
+    const open = eio((tc - 0.05) / 0.75);
+    $('lid').style.transform = `rotateX(${lerp(-89, 8, open).toFixed(2)}deg)`;
+    const push = eio(tc / 1.5);
+    $('rig').style.transform = `translate(0px, ${lerp(40, -10, push).toFixed(1)}px) scale(${lerp(0.78, 0.98, push).toFixed(4)})`;
+    $('screen').style.filter = `brightness(${lerp(0.05, 1, eo((tc - 0.55) / 0.35)).toFixed(3)})`;
+    $('shadow').style.opacity = lerp(0.55, 1, open);
+    // the agent pointer picks 8:00 and reserves
+    const a = eio((t - 0.75) / 0.4), b = eio((t - 1.18) / 0.22);
+    const p0 = { x: 900, y: 560 }, p1 = { x: 120 + 370 + 2 * 0 + 190 + 10, y: 70 + 130 + 50 + 30 }, p2 = { x: 120 + 370 + 185, y: 70 + 270 + 26 };
+    const x = lerp(lerp(p0.x, p1.x, a), p2.x, b), y = lerp(lerp(p0.y, p1.y, a), p2.y, b) - 46 * Math.sin(Math.PI * a) * (1 - b);
+    $('p1').style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    $('p1').style.opacity = clamp((t - 0.75) / 0.08);
+    const on = t >= 1.12;
+    $('sl4').style.background = on ? '#111' : '#fff'; $('sl4').style.color = on ? '#fff' : '#111'; $('sl4').textContent = '8:00';
+    $('sl3').textContent = '7:30'; $('sl2').textContent = '7:00'; $('sl1').textContent = '6:30'; $('sl0').textContent = '6:00'; $('sl5').textContent = '9:00';
+    const done = t >= 1.42;
+    $('resv').textContent = done ? 'Reserved · 8:00 PM ✓' : 'Reserve'; $('resv').style.background = done ? '#1f8a4c' : '#111';
+    $('c1').textContent = t < 1.12 ? 'Booking Lucia’s' : t < 1.42 ? 'Picking 8:00' : 'Reserved';
+  } else if (t < 2.8) {
+    const W = [1.52, 1.66, 1.80];
+    document.querySelectorAll('#line span').forEach((s, i) => {
+      const u = ex((t - W[i]) / 0.32);
+      s.style.opacity = clamp((t - W[i]) / 0.06); s.style.transform = `translateY(${((1 - u) * 60).toFixed(1)}px)`;
+    });
+    // the pointer flies in and lands on "over"
+    const hot = document.querySelector('#line .hot').getBoundingClientRect();
+    const tx = hot.left + hot.width * 0.62, ty = hot.top + hot.height * 0.98;
+    const m = eio((t - 1.95) / 0.38);
+    const px = lerp(1900, tx, m), py = lerp(1150, ty, m) + 60 * Math.sin(Math.PI * m);
+    const press = t > 2.36 && t < 2.46 ? 0.9 : 1;
+    $('p2').style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) scale(${press})`;
+    $('p2').style.opacity = t > 1.95 ? 1 : 0;
+    const r = clamp((t - 2.36) / 0.4);
+    $('r2').style.left = tx + 'px'; $('r2').style.top = ty + 'px';
+    $('r2').style.opacity = r > 0 && r < 1 ? (1 - r) : 0; $('r2').style.transform = `scale(${0.4 + 1.8 * eo(r)})`;
+    const pop = t >= 2.36 ? 1 + 0.06 * Math.sin(Math.PI * clamp((t - 2.36) / 0.18)) : 1;
+    document.querySelector('#line .hot').style.transform += ` scale(${pop.toFixed(3)})`;
+  } else {
+    const keys = [['k1', 960 - 235 - 210, 3.0], ['k2', 960 + 235 - 210, 3.32]];
+    const lift = eio((t - 3.45) / 0.4);
+    keys.forEach(([id, x, at]) => {
+      const k = $(id), d = 18 * eo((t - at) / 0.05) * (1 - eo((t - at - 0.12) / 0.1));
+      const intro = ex((t - 2.8) / 0.35);
+      k.style.left = x + 'px';
+      k.style.transform = `translateY(${(d + (1 - intro) * 40 - lift * 70).toFixed(1)}px) scale(${lerp(1.06, 1, intro).toFixed(4)})`;
+      k.style.boxShadow = d > 4 ? 'inset 0 2px 0 #fff, inset 0 -8px 0 #cdced3, inset 0 0 0 1px rgba(0,0,0,.06), 0 10px 0 -8px #b7522a, 0 18px 30px rgba(120,40,10,.45)' : '';
+    });
+    const S = [3.47, 3.57, 3.67];
+    document.querySelectorAll('#stop span').forEach((s, i) => {
+      const u = ex((t - S[i]) / 0.3);
+      s.style.opacity = clamp((t - S[i]) / 0.06); s.style.transform = `translateY(${((1 - u) * 50 - lift * 70).toFixed(1)}px)`;
+    });
+  }
+}
+window.render = render;
+await document.fonts.ready;
+window.ready = true;
+</script>
+</body>
+</html>
