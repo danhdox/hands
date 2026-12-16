@@ -10,19 +10,18 @@
   .scene { position: absolute; inset: 0; overflow: hidden; visibility: hidden; }
   .abs { position: absolute; left: 0; top: 0; }
   #stage { position: absolute; inset: 0; background: linear-gradient(180deg, #121214 0%, #0b0b0c 100%); }
-  #vig { position: absolute; inset: 0; pointer-events: none; z-index: 40; background: radial-gradient(1500px 950px at 50% 50%, rgba(0,0,0,0) 62%, rgba(0,0,0,.28) 100%); }
   .head { font-weight: 650; letter-spacing: -0.045em; line-height: .95; color: #fff; }
-  .dglass { background: rgba(38,38,44,.62); backdrop-filter: blur(28px) saturate(1.4);
+  .dglass { background: rgba(38,38,44,.66); backdrop-filter: blur(28px) saturate(1.4);
             box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.08), 0 24px 60px rgba(0,0,0,.5); }
 
-  /* the agent pointer (shipped shape) with its badge and card */
-  .agent { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 5; }
+  /* agent pointer (shipped shape), badge and card */
+  .agent { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 50; }
   .agent .arrow { position: absolute; left: 0; top: 0; overflow: visible; }
   .agent .badge { position: absolute; width: 18px; height: 18px; left: 12px; top: -37px; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
-  .agent .acard { position: absolute; left: 36px; top: 6px; border-radius: 9px; padding: 5px 9px 6px; font-size: 10.5px; font-weight: 600; white-space: nowrap;
-                  color: #fff; background: rgba(24,24,28,.9); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18), 0 6px 18px rgba(0,0,0,.35); }
+  .agent .acard { position: absolute; left: 36px; top: 6px; transform-origin: -36px -6px; border-radius: 9px; padding: 5px 9px 6px; font-size: 10.5px; font-weight: 600; white-space: nowrap;
+                  color: #fff; background: rgba(24,24,28,.92); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18), 0 6px 18px rgba(0,0,0,.35); }
   .agent .acard.turn { background: #fff; color: #111; }
-  .ring { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; border: 3px solid; opacity: 0; z-index: 4; }
+  .ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 2.5px solid; opacity: 0; z-index: 49; }
 
   /* A: keys */
   .key { position: absolute; width: 250px; height: 250px; border-radius: 52px; display: flex; align-items: center; justify-content: center;
@@ -32,8 +31,8 @@
   #aChip { position: absolute; padding: 12px 24px 13px 20px; border-radius: 999px; font-size: 27px; font-weight: 600; color: rgba(255,255,255,.86); white-space: nowrap; }
   #aChip b { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #E8743B; margin-right: 12px; vertical-align: 2px; }
 
-  /* the one voice pill: what you say, wherever Hands shows it */
-  #vPill { position: absolute; left: 0; top: 0; z-index: 30; transform-origin: 50% 50%; opacity: 0;
+  /* the voice pill */
+  #vPill { position: absolute; left: 0; top: 0; z-index: 70; transform-origin: 50% 50%; opacity: 0;
            display: flex; align-items: center; gap: 30px; padding: 30px 52px 32px 38px; border-radius: 999px; white-space: nowrap; }
   #vPill .wave { display: flex; align-items: center; gap: 7px; height: 70px; }
   #vPill .wave i { display: block; width: 8px; border-radius: 4px; background: #fff; }
@@ -41,17 +40,31 @@
   #vPill .txt { font-size: 66px; font-weight: 600; letter-spacing: -0.03em; color: #fff; }
   #vPill .txt span { display: inline-block; margin-right: .24em; }
 
-  /* B: Safari (Lucia's) beside Calendar */
-  #Bworld { position: absolute; inset: 0; }
-  #Bcam { position: absolute; inset: 0; transform-origin: 50% 50%; }
-  .win { position: absolute; border-radius: 22px; overflow: hidden; background: #fff; color: #111;
-         box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 50px 120px rgba(0,0,0,.6), 0 14px 34px rgba(0,0,0,.4); }
+  /* the Mac: wallpaper, menu bar, Dock, windows, all in desktop coordinates */
+  #world { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
+  #wall { position: absolute; inset: 0; background: linear-gradient(165deg, #252b3b 0%, #171b27 48%, #0e1016 100%); }
+  #menubar { position: absolute; left: 0; top: 0; right: 0; height: 32px; z-index: 40; display: flex; align-items: center; padding: 0 18px; gap: 22px;
+             font-size: 14.5px; font-weight: 500; color: rgba(255,255,255,.92); background: rgba(16,18,26,.5); backdrop-filter: blur(20px); }
+  #menubar .apple { font-size: 17px; margin-right: 2px; }
+  #menubar b { font-weight: 700; }
+  #menubar .right { margin-left: auto; display: flex; align-items: center; gap: 18px; }
+  #dock { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+          border-radius: 22px; background: rgba(255,255,255,.13); backdrop-filter: blur(24px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 10px 30px rgba(0,0,0,.35); }
+  #dock .ic { width: 54px; height: 54px; border-radius: 13px; position: relative; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+  #dock .sep { width: 1px; height: 44px; background: rgba(255,255,255,.25); margin: 0 2px; }
+  .wrap { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .win { position: absolute; left: 0; top: 0; border-radius: 22px; overflow: hidden; background: #fff; color: #111;
+         box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 30px 80px rgba(0,0,0,.55), 0 10px 26px rgba(0,0,0,.35); }
+  .wrap.s1 > .win { border-radius: 12px; }
   .tb { height: 54px; display: flex; align-items: center; padding: 0 20px; background: linear-gradient(#f7f7f8, #efeff1); border-bottom: 1px solid #e2e2e5; position: relative; }
+  .s1 .tb { height: 40px; padding: 0 14px; }
   .tl { display: flex; gap: 9px; } .tl i { width: 13px; height: 13px; border-radius: 50%; background: #ff5f57; display: block; }
+  .s1 .tl { gap: 7px; } .s1 .tl i { width: 11px; height: 11px; }
   .tl i:nth-child(2) { background: #febc2e; } .tl i:nth-child(3) { background: #28c840; }
   .tl.off i { background: #d4d4d8 !important; }
   .url { position: absolute; left: 50%; top: 11px; transform: translateX(-50%); height: 32px; border-radius: 9px; background: #e6e6e9; font-size: 15px; color: #444;
-         display: flex; align-items: center; padding: 0 70px; font-weight: 500; }
+         display: flex; align-items: center; padding: 0 70px; font-weight: 500; white-space: nowrap; }
+  .s1 .url { top: 8px; height: 24px; font-size: 13px; padding: 0 26px; border-radius: 7px; }
   .url b { color: #9a9a9f; font-weight: 500; }
   .luHero { position: absolute; left: 0; top: 54px; width: 700px; bottom: 0;
             background: radial-gradient(700px 600px at 30% 75%, #a94c2a 0%, #6a2916 45%, #2a120b 100%); overflow: hidden; }
@@ -72,7 +85,6 @@
   .slot { position: absolute; width: 180px; height: 70px; border-radius: 16px; border: 1.5px solid #e3e3e6; background: #fff; font-size: 24px; font-weight: 600;
           display: flex; align-items: center; justify-content: center; color: #111; }
   .slot.on { background: #111; border-color: #111; color: #fff; }
-  /* Calendar */
   .cal .day { position: absolute; left: 0; right: 0; top: 54px; bottom: 0; background: #fff; }
   .cal .dh { position: absolute; left: 30px; top: 22px; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; color: #111; }
   .cal .dh span { color: #E8433B; }
@@ -81,43 +93,40 @@
   .ev { position: absolute; left: 104px; right: 30px; border-radius: 10px; padding: 10px 14px; font-size: 18px; font-weight: 600; line-height: 1.25; }
   .ev small { display: block; font-weight: 500; font-size: 15px; opacity: .75; }
   #calEvt { background: #E8743B; color: #fff; transform-origin: 50% 0; }
-
-  /* D: any agent */
-  #Dworld { position: absolute; inset: 0; }
-  #Dcam { position: absolute; inset: 0; }
-  .w3 { position: absolute; }
-  .w3 > .win { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
   .code { background: #16161a; color: #d8d8de; }
   .code .tb { background: linear-gradient(#26262b, #1f1f24); border-bottom: 1px solid #2c2c32; }
   .code .url { background: #2c2c32; color: #bbb; }
-  .ln { position: absolute; left: 0; right: 0; height: 30px; font-family: "SF Mono", Menlo, monospace; font-size: 17px; padding-left: 64px; line-height: 30px; white-space: pre; }
-  .ln i { position: absolute; left: 18px; width: 30px; text-align: right; font-style: normal; color: #55555d; }
+  .ln { position: absolute; left: 0; right: 0; height: 26px; font-family: "SF Mono", Menlo, monospace; font-size: 14.5px; padding-left: 50px; line-height: 26px; white-space: pre; }
+  .ln i { position: absolute; left: 12px; width: 26px; text-align: right; font-style: normal; color: #55555d; }
   .ln.bad { background: rgba(232,67,59,.16); } .ln.good { background: rgba(40,200,64,.16); }
-  .term { position: absolute; left: 0; right: 0; bottom: 0; height: 64px; background: #0f0f12; border-top: 1px solid #2c2c32; font-family: "SF Mono", Menlo, monospace; font-size: 17px; padding: 20px 22px; color: #e8433b; }
+  .term { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; background: #0f0f12; border-top: 1px solid #2c2c32; font-family: "SF Mono", Menlo, monospace; font-size: 14.5px; padding: 16px 18px; color: #e8433b; }
   .term.ok { color: #3fd46b; }
-  .mail .bodyM { position: absolute; left: 0; right: 0; top: 54px; bottom: 0; padding: 26px 30px; font-size: 19px; line-height: 1.5; color: #222; }
-  .mail .mh { font-size: 15px; color: #8a8a90; border-bottom: 1px solid #ececef; padding: 8px 0; }
+  .mail .bodyM { position: absolute; left: 0; right: 0; top: 40px; bottom: 0; padding: 18px 24px; font-size: 17px; line-height: 1.5; color: #222; }
+  .mail .mh { font-size: 14px; color: #8a8a90; border-bottom: 1px solid #ececef; padding: 7px 0; }
   .mail .mh b { color: #222; font-weight: 600; }
-  .send { position: absolute; right: 16px; top: 12px; height: 30px; padding: 0 16px; border-radius: 8px; background: #2f7cf6; color: #fff; font-size: 15px; font-weight: 600;
+  .send { position: absolute; right: 12px; top: 7px; height: 26px; padding: 0 14px; border-radius: 7px; background: #2f7cf6; color: #fff; font-size: 13.5px; font-weight: 600;
           display: flex; align-items: center; }
-  .row { position: absolute; left: 0; right: 0; height: 44px; display: flex; align-items: center; padding-left: 70px; font-size: 18px; color: #222; border-bottom: 1px solid #f0f0f2; }
-  .row i { position: absolute; left: 28px; width: 26px; height: 20px; border-radius: 4px; background: linear-gradient(135deg, #8ec5ff, #4a86e8); }
+  .row { position: absolute; left: 0; right: 0; height: 40px; display: flex; align-items: center; padding-left: 58px; font-size: 16px; color: #222; border-bottom: 1px solid #f0f0f2; }
+  .row i { position: absolute; left: 20px; width: 24px; height: 18px; border-radius: 4px; background: linear-gradient(135deg, #8ec5ff, #4a86e8); }
   .row.new { color: #111; font-weight: 600; }
   .row.cur { background: #e7f0ff; }
-  .num h3 { position: absolute; left: 28px; top: 72px; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: #111; }
-  .nr { position: absolute; left: 16px; right: 16px; height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px;
-        font-size: 17px; color: #222; border-bottom: 1px solid #ececef; }
-  .nr.hd { color: #8a8a90; font-size: 14px; font-weight: 600; }
+  .num h3 { position: absolute; left: 24px; top: 56px; margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: #111; }
+  .nr { position: absolute; left: 14px; right: 14px; height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px;
+        font-size: 16px; color: #222; border-bottom: 1px solid #ececef; }
+  .nr.hd { color: #8a8a90; font-size: 13px; font-weight: 600; }
   .nr.tot { font-weight: 700; border-bottom: none; border-top: 2px solid #111; }
   .nr.cur { box-shadow: inset 0 0 0 2px #2f7cf6; border-radius: 4px; }
-  #dHead { position: absolute; font-size: 100px; }
-  #dHead div { display: block; }
-  #dDim { position: absolute; inset: 0; background: #050506; opacity: 0; z-index: 20; }
-  .esc { position: absolute; width: 270px; height: 230px; border-radius: 52px; display: flex; align-items: center; justify-content: center; z-index: 25;
-         font-size: 104px; font-weight: 500; letter-spacing: -0.03em; color: #fff;
+
+  /* screen-space overlays on the Mac scene */
+  #mDim { position: absolute; inset: 0; background: #050506; opacity: 0; z-index: 60; }
+  #dHead { position: absolute; left: 0; right: 0; top: 380px; text-align: center; z-index: 65; }
+  #dHead .head { font-size: 150px; }
+  #dHead .sub { font-size: 36px; font-weight: 500; letter-spacing: -0.01em; color: rgba(255,255,255,.72); margin-top: 30px; }
+  .esc { position: absolute; width: 270px; height: 230px; border-radius: 52px; display: flex; align-items: center; justify-content: center; z-index: 66;
+         font-size: 104px; font-weight: 500; letter-spacing: -0.03em; color: #fff; opacity: 0;
          background: linear-gradient(180deg, #34343a 0%, #1d1d21 55%, #151518 100%);
          box-shadow: inset 0 1.5px 0 rgba(255,255,255,.2), inset 0 -3px 0 rgba(0,0,0,.55), 0 30px 70px rgba(0,0,0,.7); }
-  #eBubble { position: absolute; padding: 18px 32px 20px; border-radius: 22px; font-size: 40px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; z-index: 26; }
+  #eBubble { position: absolute; padding: 18px 32px 20px; border-radius: 22px; font-size: 40px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; z-index: 67; }
 
   /* J: lockup */
   #jLock { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 34px; }
@@ -132,11 +141,9 @@
 <body>
 <div id="stage"></div>
 <div class="scene" id="A"><div class="abs" id="Acam" style="width:1920px;height:1080px"></div></div>
-<div class="scene" id="B"><div id="Bworld"><div id="Bcam"></div></div></div>
-<div class="scene" id="D"><div id="Dworld"><div id="Dcam"></div></div><div id="dDim"></div></div>
+<div class="scene" id="M"><div id="world"><div id="wall"></div></div><div id="mDim"></div></div>
 <div class="scene" id="J"><div class="abs" id="Jcam" style="width:1920px;height:1080px"></div></div>
 <div id="vPill" class="dglass"></div>
-<div id="vig"></div>
 
 <script type="importmap">{ "imports": { "gsap": "./node_modules/gsap/index.js" } }</script>
 <script type="module">
@@ -148,6 +155,7 @@ const $ = id => document.getElementById(id);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 const eo = x => 1 - Math.pow(1 - clamp(x), 4);
+const eic = x => { x = clamp(x); return x < .5 ? 4 * x ** 3 : 1 - Math.pow(-2 * x + 2, 3) / 2; };
 const eio = x => { x = clamp(x); return x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2; };
 const ORANGE = '#E8743B';
 const AG = {
@@ -209,7 +217,15 @@ function track(start, moves) {
     return { ...p, lean: clamp(-v / 4000, -0.2, 0.2) };
   };
 }
-function place(el, p) { el.style.transform = `translate(${p.x}px,${p.y}px) scale(${el.dataset.s}) rotate(${p.lean || 0}rad)`; }
+function place(el, p, pc) {
+  el.style.transform = `translate(${p.x}px,${p.y}px) scale(${el.dataset.s}) rotate(${p.lean || 0}rad)`;
+  // The card is pinned to where the pointer is at the frame's own time, so motion blur smears the arrow, not the words.
+  const c = el.querySelector('.acard'); if (!c) return;
+  if (!pc) { c.style.transform = ''; return; }
+  const s = +el.dataset.s;
+  c.style.transform = `rotate(${(-(p.lean || 0)).toFixed(4)}rad) translate(${((pc.x - p.x) / s).toFixed(2)}px, ${((pc.y - p.y) / s).toFixed(2)}px)`;
+}
+const frameT = t => Math.round(t * 30) / 30;
 function ringAt(r, x, y, at, t) {
   const u = (t - at) / 0.4;
   if (u < 0 || u > 1) { r.style.opacity = 0; return; }
@@ -218,16 +234,15 @@ function ringAt(r, x, y, at, t) {
 const typed = (s, t, at, cps) => s.slice(0, Math.max(0, Math.floor((t - at) * cps)));
 
 
+
 const tl = gsap.timeline({ paused: true, defaults: { ease: 'power3.out' } });
-// a plain entrance: fade and a short rise, nothing else
 const rise = (targets, at, o = {}) => tl.fromTo(targets, { opacity: 0, y: o.y ?? 14 },
   { opacity: 1, y: 0, duration: o.dur ?? 0.4, stagger: o.stagger ?? 0, immediateRender: false }, at);
 
 // Beats sit on the score: 120 bpm; the track's breakdown is 3.0–5.0 with the drop at 5.0.
-// Everything after the booking is held half a second longer than the first cut (SH).
-const SCENES = { A: [0, 1.85], B: [1.5, 8.2], D: [7.82, 12.05], J: [12.05, 15.51] };
+const SCENES = { A: [0, 1.85], M: [1.5, 12.05], J: [12.05, 15.51] };
 
-// ============ the voice pill: one element, from the ask to the correction to the "yes" ============
+// ============ the voice pill ============
 const vp = $('vPill');
 let vKey = '';
 function voice(key, label, words) {
@@ -255,112 +270,126 @@ A.insertAdjacentHTML('beforeend', `<div class="key" id="kc1">⌘</div><div class
 const A_WORDS = ['Book', 'Lucia’s', 'for', 'Friday', 'at', '7'];
 const A_TIMES = A_WORDS.map((_, i) => -0.45 + i * 0.18);
 
-// ============ B: Lucia's in Safari, Calendar beside it ============
-const B = $('Bcam');
-const S0 = 0.97;                                       // the locked framing
-const WS = { x: 150, y: 100, w: 1480, h: 880 };
+// ============ the Mac ============
+const W = $('world');
+const handsGlyph = `<svg width="15" height="15" viewBox="0 0 22 22" style="overflow:visible"><path d="${PATH}" fill="${ORANGE}" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+W.insertAdjacentHTML('beforeend', `<div id="menubar"><span class="apple"></span><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span>
+  <div class="right">${handsGlyph}<span style="display:inline-block;width:24px;height:12px;border:1.5px solid rgba(255,255,255,.8);border-radius:3.5px;position:relative"><i style="position:absolute;left:1.5px;top:1.5px;bottom:1.5px;width:14px;background:#fff;border-radius:1.5px"></i></span><span>Wed Dec 17&nbsp;&nbsp;7:52 PM</span></div></div>`);
+const dockIcon = (bg, inner = '') => `<div class="ic" style="background:${bg}">${inner}</div>`;
+W.insertAdjacentHTML('beforeend', `<div id="dock">
+  ${dockIcon('linear-gradient(90deg,#6fb6ff 50%,#e9f2fb 50%)')}
+  ${dockIcon('linear-gradient(#f4f6fa,#dfe4ec)', '<div style="position:absolute;left:7px;top:7px;width:40px;height:40px;border-radius:50%;background:radial-gradient(circle,#4fb2ff,#1f6fe0)"></div><div style="position:absolute;left:25px;top:10px;width:4px;height:34px;background:linear-gradient(#ff3b30 50%,#fff 50%);transform:rotate(45deg)"></div>')}
+  ${dockIcon('#fff', '<div style="position:absolute;left:0;right:0;top:0;height:15px;background:#ff3b30"></div><div style="position:absolute;left:0;right:0;top:15px;text-align:center;font-size:27px;font-weight:600;color:#222">17</div>')}
+  ${dockIcon('linear-gradient(#5ab8ff,#1f78f0)', '<div style="position:absolute;left:11px;top:16px;width:32px;height:22px;border-radius:3px;background:#fff"></div><div style="position:absolute;left:14px;top:12px;width:26px;height:26px;border-right:2px solid #8ab8ef;border-bottom:2px solid #8ab8ef;transform:scaleY(.5) rotate(45deg)"></div>')}
+  ${dockIcon('linear-gradient(#3ccf6e,#1c9e4a)', '<div style="position:absolute;left:12px;bottom:12px;width:7px;height:14px;background:#fff;border-radius:1px"></div><div style="position:absolute;left:23px;bottom:12px;width:7px;height:26px;background:#fff;border-radius:1px"></div><div style="position:absolute;left:34px;bottom:12px;width:7px;height:20px;background:#fff;border-radius:1px"></div>')}
+  ${dockIcon('#1f1f24', '<div style="position:absolute;left:10px;top:12px;font:600 18px SF Mono,Menlo,monospace;color:#e6e6ea">&gt;_</div>')}
+  ${dockIcon('linear-gradient(#2b3450,#1a1f30)', '<div style="position:absolute;left:0;right:0;top:15px;text-align:center;font:600 18px SF Mono,Menlo,monospace;color:#9fb3ff">&lt;/&gt;</div>')}
+  <div class="sep"></div>
+  ${dockIcon(ORANGE, `<svg style="position:absolute;left:14px;top:12px" width="28" height="28" viewBox="0 0 22 22"><path d="${PATH}" fill="#fff"/></svg>`)}
+</div>`);
+
+// Window positions on the desktop: wrappers scale native-size windows down to their real size on this screen.
+const SAF = { x: 100, y: 60, k: 0.62, w: 1480, h: 880 };
+const CALW = { x: 1040, y: 70, k: 0.62, w: 520, h: 760 };
+const sw = (x, y) => ({ x: SAF.x + SAF.k * x, y: SAF.y + SAF.k * y });
+const cw = (x, y) => ({ x: CALW.x + CALW.k * x, y: CALW.y + CALW.k * y });
 const SLOTS = ['6:30', '7:00', '7:30', '8:00', '8:30', '9:00'];
-const SL = i => ({ x: 836 + (i % 3) * 196, y: 470 + Math.floor(i / 3) * 90 });   // window coords, top-left
+const SL = i => ({ x: 836 + (i % 3) * 196, y: 470 + Math.floor(i / 3) * 90 });
 const RV = { x: 836, y: 750, w: 572 };
 const NT = { x: 836, y: 655, w: 572 };
-const CAL = { x: 1700, y: 150, w: 520, h: 760 };
-const PAN = -560;
 const HOURS = ['5 PM', '6 PM', '7 PM', '8 PM', '9 PM', '10 PM'], HY = i => 110 + i * 104;
-function safariHTML(id) {
-  return `<div class="win" id="${id}" style="left:${WS.x}px;top:${WS.y}px;width:${WS.w}px;height:${WS.h}px">
-   <div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">lucias.com<b>/reserve</b></div></div>
-   <div class="luHero"><div class="nav">Mission St, San Francisco</div><div class="plate"></div><div class="sauce"><b style="left:50px;top:60px"></b><b style="left:120px;top:110px"></b><b style="left:70px;top:140px"></b><b style="left:140px;top:40px"></b><em style="left:95px;top:80px;transform:rotate(-30deg)"></em><em style="left:40px;top:110px;transform:rotate(40deg)"></em><em style="left:150px;top:150px;transform:rotate(10deg)"></em></div><div class="lg">Lucia’s</div></div>
-   <div class="bk"><h2>Reserve a table</h2>
-     <div class="field">Party<span>2 guests</span></div><div class="field">Date<span>Friday, Dec 19</span></div>
-     <div class="lbl">Times</div></div>
-   ${SLOTS.map((s, i) => `<div class="slot" data-i="${i}" style="left:${SL(i).x}px;top:${SL(i).y}px">${s}</div>`).join('')}
-   <div class="field nt" style="position:absolute;left:${NT.x}px;top:${NT.y}px;width:${NT.w}px;margin:0"><span class="ntx" style="color:#111"></span><span class="ntp">Notes</span></div>
-   <div class="resv" id="${id}R" style="position:absolute;left:${RV.x}px;top:${RV.y}px;width:${RV.w}px;height:78px;border-radius:18px;background:#111;color:#fff;font-size:25px;font-weight:600;display:flex;align-items:center;justify-content:center">Reserve</div></div>`;
-}
-B.insertAdjacentHTML('beforeend', `
- <div class="win cal" id="wCal" style="left:${CAL.x}px;top:${CAL.y}px;width:${CAL.w}px;height:${CAL.h}px">
+const DW = [
+  { id: 'd2', k: 'codex', x: 1380, y: 70, w: 440, h: 420, at: 8.3, card: 'Fixing the failing test' },
+  { id: 'd3', k: 'gemini', x: 230, y: 600, w: 420, h: 350, at: 8.5, card: 'Writing to Sam' },
+  { id: 'd4', k: 'cursor', x: 690, y: 592, w: 430, h: 340, at: 8.7, card: 'Renaming the Friday photos' },
+  { id: 'd5', k: 'antigravity', x: 1180, y: 560, w: 470, h: 350, at: 8.9, card: 'Updating the budget' },
+];
+const CODE = ['test("books 8:00 PM", async () => {', '  const r = await book("Lucia’s", "8:00")', '  expect(r.time).toBe("8:00 PM")', '})', '', 'function book(place, time) {', '  return reserve(place, parse(time))', '}'];
+const FILES = ['IMG_2041.jpg', 'IMG_2042.jpg', 'IMG_2043.jpg', 'IMG_2044.jpg', 'IMG_2045.jpg', 'IMG_2046.jpg', 'IMG_2047.jpg'];
+const MAIL = 'Booked Lucia’s for 8 on Friday. See you there!';
+const BUDGET = [['Rent', '$2,400'], ['Groceries', '$410'], ['Climbing', '$95']];
+const NR = i => 96 + i * 38;
+const LN = i => 52 + i * 26 + 13;
+W.insertAdjacentHTML('beforeend', `
+ <div class="wrap" style="left:${CALW.x}px;top:${CALW.y}px;transform:scale(${CALW.k})"><div class="win cal" style="width:${CALW.w}px;height:${CALW.h}px">
    <div class="tb"><div class="tl off"><i></i><i></i><i></i></div></div>
    <div class="day"><div class="dh">Friday <span>19</span></div>
    ${HOURS.map((h, i) => `<div class="hr" style="top:${HY(i) - 9}px">${h}</div><div class="hl" style="top:${HY(i)}px"></div>`).join('')}
    <div class="ev" style="top:${HY(0) + 4}px;height:96px;background:#e9f0ff;color:#2a5bd7">Climbing<small>Mission Cliffs · 5:00 PM</small></div>
    <div class="ev" id="calEvt" style="top:${HY(3) + 4}px;height:150px">Dinner with Sam<small>Lucia’s · 8:00 PM</small></div>
-   <div class="ev" style="top:${HY(5) + 4}px;height:60px;background:#f1f1f4;color:#555">Call Mum</div></div></div>
- ${safariHTML('wSaf')}`);
-const slotW = i => ({ x: WS.x + SL(i).x + 90, y: WS.y + SL(i).y + 35 });
-const RESV = { x: WS.x + RV.x + 120, y: WS.y + RV.y + 39 };
-const NOTE = { x: WS.x + NT.x + 60, y: WS.y + NT.y + 35 };
-const NOTE_TXT = 'Window table, please', NOTE_AT = 2.62, NOTE_CPS = 10.6;
-const EVT = { x: CAL.x + 300, y: CAL.y + 54 + HY(3) + 60 };
-const bClaude = agent(B, 'claude', 2.3, 'Booking Lucia’s');
-const bCard = bClaude.querySelector('.acard');
-const bRings = [0, 1, 2, 3, 4].map(() => ring(B, AG.claude.c));
-const FZ = 4.6;   // you let go after "8.": Hands routes your words to the agent and its pointer stops
-const tr1 = track({ x: 1760, y: 1120 }, [{ at: 1.62, ...slotW(1), dur: 0.36 }, { at: 2.15, ...NOTE, dur: 0.3 }, { at: 4.56, x: RESV.x, y: RESV.y, dur: 0.6 }]);
-const FROZEN = tr1(FZ);
-const tr2 = track(FROZEN, [{ at: 5.1, ...slotW(3), dur: 0.36 }, { at: 5.62, x: RESV.x, y: RESV.y, dur: 0.3 }, { at: 7.12, x: EVT.x, y: EVT.y, dur: 0.34 }]);
-const CLICKS = [{ ...slotW(1), at: 2.0 }, { ...NOTE, at: 2.5 }, { ...slotW(3), at: 5.5 }, { ...RESV, at: 6.5 }, { ...EVT, at: 7.5 }];
-const B_WORDS = ['no,', 'make', 'it', '8.'];
-const B_TIMES = [3.0, 3.5, 4.0, 4.5];
-let lastP = FROZEN;
-
-// The camera on B is locked; it moves twice: a pan to Calendar, then the pull-back into the grid of agents.
-function bCamera(t) {
-  const pan = eio((t - 7.05) / 0.45);
-  const back = eio((t - 7.82) / 0.38);
-  const s = lerp(S0, 0.36, back);
-  const tx = lerp(PAN * pan, D_TILE.x + D_TILE.w / 2 - 960 - (WS.x + WS.w / 2 - 960) * 0.36, back);
-  const ty = lerp(0, D_TILE.y + D_TILE.h / 2 - 540 - (WS.y + WS.h / 2 - 540) * 0.36, back);
-  return { s, tx, ty, pan, back };
-}
-
-// ============ D: any agent ============
-const D = $('Dcam');
-const D_TILE = { x: 80, y: 110, w: WS.w * 0.36, h: WS.h * 0.36 };
-const DW = [
-  { id: 'd1', k: 'claude', x: D_TILE.x, y: D_TILE.y, w: D_TILE.w, h: D_TILE.h, at: 8.2, card: 'Booked Lucia’s' },
-  { id: 'd2', k: 'codex', x: 660, y: 70, w: 640, h: 400, at: 8.3, card: 'Fixing the failing test' },
-  { id: 'd3', k: 'gemini', x: 80, y: 480, w: 400, h: 430, at: 8.6, card: 'Writing to Sam' },
-  { id: 'd4', k: 'cursor', x: 520, y: 510, w: 420, h: 400, at: 8.9, card: 'Renaming the Friday photos' },
-  { id: 'd5', k: 'antigravity', x: 975, y: 520, w: 425, h: 390, at: 9.2, card: 'Updating the budget' },
-];
-const CODE = ['test("books the right time", async () => {', '  const r = await book("Lucia’s", "8:00")', '  expect(r.time).toBe("8:00 PM")', '})', '', 'function book(place, time) {', '  return api.reserve({ place, time: parse(time) })', '}'];
-const FILES = ['IMG_2041.jpg', 'IMG_2042.jpg', 'IMG_2043.jpg', 'IMG_2044.jpg', 'IMG_2045.jpg', 'IMG_2046.jpg', 'IMG_2047.jpg'];
-const MAIL = 'Booked Lucia’s for 8 on Friday. See you there!';
-const BUDGET = [['Rent', '$2,400'], ['Groceries', '$410'], ['Climbing', '$95']];
-const NR = i => 114 + i * 40;
-D.innerHTML = DW.map(w => `<div class="w3" id="${w.id}" style="left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px">` + ({
-  d1: `<div style="position:absolute;left:0;top:0;width:${WS.w}px;height:${WS.h}px;transform:scale(.36);transform-origin:0 0"><div style="position:absolute;left:${-WS.x}px;top:${-WS.y}px">${safariHTML('dSaf')}</div></div>`,
-  d2: `<div class="win code"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url" style="padding:0 40px">book.test.ts</div></div>
-        <div style="position:absolute;left:0;right:0;top:66px">${CODE.map((c, i) => `<div class="ln" id="ln${i}" style="top:${i * 30}px"><i>${i + 1}</i>${c.replace(/</g, '&lt;')}</div>`).join('')}</div>
+   <div class="ev" style="top:${HY(5) + 4}px;height:60px;background:#f1f1f4;color:#555">Call Mum</div></div></div></div>
+ <div class="wrap" style="left:${SAF.x}px;top:${SAF.y}px;transform:scale(${SAF.k})"><div class="win" id="wSaf" style="width:${SAF.w}px;height:${SAF.h}px">
+   <div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">lucias.com<b>/reserve</b></div></div>
+   <div class="luHero"><div class="nav">Mission St, San Francisco</div><div class="plate"></div><div class="sauce"><b style="left:50px;top:60px"></b><b style="left:120px;top:110px"></b><b style="left:70px;top:140px"></b><b style="left:140px;top:40px"></b><em style="left:95px;top:80px;transform:rotate(-30deg)"></em><em style="left:40px;top:110px;transform:rotate(40deg)"></em><em style="left:150px;top:150px;transform:rotate(10deg)"></em></div><div class="lg">Lucia’s</div></div>
+   <div class="bk"><h2>Reserve a table</h2>
+     <div class="field">Party<span>2 guests</span></div><div class="field">Date<span>Friday, Dec 19</span></div>
+     <div class="lbl">Times</div></div>
+   ${SLOTS.map((s, i) => `<div class="slot" style="left:${SL(i).x}px;top:${SL(i).y}px">${s}</div>`).join('')}
+   <div class="field" style="position:absolute;left:${NT.x}px;top:${NT.y}px;width:${NT.w}px;margin:0"><span class="ntx" style="color:#111"></span><span class="ntp">Notes</span></div>
+   <div id="wSafR" style="position:absolute;left:${RV.x}px;top:${RV.y}px;width:${RV.w}px;height:78px;border-radius:18px;background:#111;color:#fff;font-size:25px;font-weight:600;display:flex;align-items:center;justify-content:center">Reserve</div></div></div>
+ ${DW.map(w => `<div class="wrap s1" id="${w.id}" style="left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px">` + ({
+  d2: `<div class="win code" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">book.test.ts</div></div>
+        <div style="position:absolute;left:0;right:0;top:52px">${CODE.map((c, i) => `<div class="ln" id="ln${i}" style="top:${i * 26}px"><i>${i + 1}</i>${c.replace(/</g, '&lt;')}</div>`).join('')}</div>
         <div class="term" id="dTerm">✕ 1 failing · expected "8:00 PM"</div></div>`,
-  d3: `<div class="win mail"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="send" id="dSend">Send</div></div><div class="bodyM">
-        <div class="mh">To: <b>Sam</b></div><div class="mh">Subject: <b>Re: Friday?</b></div><div id="dMail" style="padding-top:16px;min-height:120px"></div></div></div>`,
-  d4: `<div class="win"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url" style="padding:0 40px">Friday photos</div></div>
-        <div style="position:absolute;left:0;right:0;top:54px">${FILES.map((f, i) => `<div class="row" id="fr${i}" style="top:${i * 44}px"><i></i><span>${f}</span></div>`).join('')}</div></div>`,
-  d5: `<div class="win num"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url" style="padding:0 40px">Budget.numbers</div></div>
+  d3: `<div class="win mail" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="send" id="dSend">Send</div></div><div class="bodyM">
+        <div class="mh">To: <b>Sam</b></div><div class="mh">Subject: <b>Re: Friday?</b></div><div id="dMail" style="padding-top:14px"></div></div></div>`,
+  d4: `<div class="win" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">Friday photos</div></div>
+        <div style="position:absolute;left:0;right:0;top:40px">${FILES.map((f, i) => `<div class="row" id="fr${i}" style="top:${i * 40}px"><i></i><span>${f}</span></div>`).join('')}</div></div>`,
+  d5: `<div class="win num" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">Budget.numbers</div></div>
         <h3>December budget</h3>
         <div class="nr hd" style="top:${NR(0)}px"><span>Item</span><span>Amount</span></div>
         ${BUDGET.map(([a, b], i) => `<div class="nr" style="top:${NR(i + 1)}px"><span>${a}</span><span>${b}</span></div>`).join('')}
         <div class="nr" id="nNew" style="top:${NR(4)}px"><span id="nItem"></span><span id="nAmt"></span></div>
         <div class="nr tot" style="top:${NR(5)}px"><span>Total</span><span id="nTot">$2,905</span></div></div>`,
-}[w.id]) + `</div>`).join('');
-DW.forEach(w => { w.el = $(w.id); w.ag = agent(w.el, w.k, 2.0, w.card); w.card$ = w.ag.querySelector('.acard'); w.rg = ring(w.el, AG[w.k].c); });
-// each agent's path, in its own window's coordinates; each starts inside its window
-const SEND = { x: 400 - 16 - 31, y: 27 };
-const CUR = i => 9.3 + i * 0.2;                         // Cursor clicks each photo
-DW[0].tr = track({ x: 250, y: 280 }, [{ at: 9.7, x: 200, y: 240, dur: 0.5 }]);
-DW[1].tr = track({ x: 560, y: 330 }, [{ at: 8.3, x: 330, y: 66 + 2 * 30 + 15, dur: 0.38 }, { at: 9.0, x: 420, y: 66 + 6 * 30 + 15, dur: 0.3 }, { at: 9.4, x: 330, y: 66 + 2 * 30 + 15, dur: 0.3 }]);
-DW[2].tr = track({ x: 300, y: 380 }, [{ at: 8.6, x: 150, y: 250, dur: 0.38 }, { at: 10.2, ...SEND, dur: 0.3 }]);
-DW[3].tr = track({ x: 320, y: 360 }, [{ at: 8.9, x: 260, y: 54 + 22, dur: 0.38 }, ...FILES.slice(1).map((_, i) => ({ at: CUR(i + 1) - 0.15, x: 260, y: 54 + (i + 1) * 44 + 22, dur: 0.13 }))]);
-DW[4].tr = track({ x: 380, y: 340 }, [{ at: 9.2, x: 90, y: NR(4) + 20, dur: 0.38 }, { at: 10.1, x: 360, y: NR(4) + 20, dur: 0.2 }]);
-DW[0].clicks = []; DW[1].clicks = [8.7, 9.75]; DW[2].clicks = [9.0, 10.55]; DW[3].clicks = FILES.map((_, i) => CUR(i)); DW[4].clicks = [9.6, 10.3];
-$('D').insertAdjacentHTML('beforeend', `<div id="dHead"><div class="head">Any agent.</div><div style="font-size:30px;font-weight:500;letter-spacing:-0.01em;color:rgba(255,255,255,.6);margin-top:22px;line-height:1.4">Claude Code, Codex, Gemini,<br>Cursor, Antigravity. Each<br>with its own pointer.</div></div>
+}[w.id]) + `</div>`).join('')}`);
+
+// ---- agents (desktop coordinates)
+const AS = 1.6;
+const slotD = i => sw(SL(i).x + 90, SL(i).y + 35);
+const RESV = sw(RV.x + 120, RV.y + 39);
+const NOTE = sw(NT.x + 60, NT.y + 35);
+const NOTE_TXT = 'Window table, please', NOTE_AT = 2.62, NOTE_CPS = 10.6;
+const EVT = cw(300, 54 + HY(3) + 60);
+const claude = agent(W, 'claude', AS, 'Booking Lucia’s');
+const cCard = claude.querySelector('.acard');
+const cRings = [0, 1, 2, 3, 4].map(() => ring(W, AG.claude.c));
+const FZ = 4.6;   // you let go after "8.": Hands routes your words to the agent and its pointer stops
+const C0 = { Z: 1.57, x: 559, y: 344 };   // the B framing: Safari filling the frame, the menu bar at the top
+const tr1 = track({ x: C0.x + 800 / C0.Z, y: C0.y + 600 / C0.Z }, [{ at: 1.62, ...slotD(1), dur: 0.36 }, { at: 2.15, ...NOTE, dur: 0.3 }, { at: 4.56, ...RESV, dur: 0.6 }]);
+const FROZEN = tr1(FZ);
+const tr2 = track(FROZEN, [{ at: 5.1, ...slotD(3), dur: 0.36 }, { at: 5.62, ...RESV, dur: 0.3 }, { at: 7.12, ...EVT, dur: 0.34 }]);
+const cPos = t => t < FZ ? tr1(t) : t < 5.1 ? { ...FROZEN, lean: 0 } : tr2(t);
+const CLICKS = [{ ...slotD(1), at: 2.0 }, { ...NOTE, at: 2.5 }, { ...slotD(3), at: 5.5 }, { ...RESV, at: 6.5 }, { ...EVT, at: 7.5 }];
+const B_WORDS = ['no,', 'make', 'it', '8.'];
+const B_TIMES = [3.0, 3.5, 4.0, 4.5];
+
+DW.forEach(w => { w.ag = agent(W, w.k, AS, w.card); w.card$ = w.ag.querySelector('.acard'); w.rg = ring(W, AG[w.k].c); });
+const SEND = { x: w => w.w - 12 - 30, y: 20 };
+const CUR = i => 9.1 + i * 0.28;
+// paths in each window's own coordinates; each pointer starts inside its window
+DW[0].tr = track({ x: 200, y: 330 }, [{ at: 8.3, x: 140, y: LN(2), dur: 0.35 }, { at: 9.0, x: 190, y: LN(6), dur: 0.3 }, { at: 9.4, x: 140, y: LN(2), dur: 0.3 }, { at: 10.3, x: 110, y: 395, dur: 0.4 }]);
+DW[1].tr = track({ x: 300, y: 290 }, [{ at: 8.5, x: 130, y: 200, dur: 0.38 }, { at: 10.55, x: 420 - 12 - 30, y: 20, dur: 0.3 }]);
+DW[2].tr = track({ x: 330, y: 300 }, [{ at: 8.7, x: 230, y: 40 + 20, dur: 0.38 }, ...FILES.slice(1).map((_, i) => ({ at: CUR(i + 1) - 0.15, x: 230, y: 40 + (i + 1) * 40 + 20, dur: 0.13 }))]);
+DW[3].tr = track({ x: 330, y: 300 }, [{ at: 8.9, x: 90, y: NR(4) + 19, dur: 0.38 }, { at: 10.1, x: 380, y: NR(4) + 19, dur: 0.2 }]);
+DW[0].clicks = [8.7, 9.75]; DW[1].clicks = [8.9, 10.85]; DW[2].clicks = FILES.map((_, i) => CUR(i)); DW[3].clicks = [9.3, 10.3];
+
+$('M').insertAdjacentHTML('beforeend', `<div id="dHead"><div class="head">Any agent.</div><div class="sub">Claude Code, Codex, Gemini, Cursor, Antigravity. Each with its own pointer.</div></div>
   <div class="esc" id="esc1">esc</div><div class="esc" id="esc2">esc</div><div id="eBubble" class="dglass"><div style="font-size:18px;font-weight:600;color:rgba(255,255,255,.55);margin-bottom:2px">Hands</div>Stopped all 5 agents.</div>`);
 const ESC = [11.0, 11.5], STOP = 11.55;
 gsap.set(['#dHead > div', '#eBubble'], { opacity: 0 });
-rise('#dHead > div', 8.5, { y: 20, dur: 0.5, stagger: 0.3 });
-tl.to('#dHead', { opacity: 0, duration: 0.2, ease: 'power2.in' }, 10.8);
+rise('#dHead > div', 10.0, { y: 18, dur: 0.45, stagger: 0.18 });
+tl.to('#dHead', { opacity: 0, duration: 0.18, ease: 'power2.in' }, 10.82);
 rise('#eBubble', 11.62, { y: 12, dur: 0.3 });
+
+// The camera: a locked close framing on Safari, one slow pan to Calendar, then the pull-back to the whole Mac.
+function camera(t) {
+  const pan = 0.5 - 0.5 * Math.cos(Math.PI * clamp((t - 6.98) / 0.74));
+  const back = eic((t - 7.78) / 0.47);
+  const Z = lerp(C0.Z, 1, back);
+  const x = lerp(lerp(C0.x, 1201, pan), 960, back), y = lerp(C0.y, 540, back);
+  return { Z, x, y, back };
+}
+const toScreen = (cam, p) => ({ x: (p.x - cam.x) * cam.Z + 960, y: (p.y - cam.y) * cam.Z + 540 });
 
 // ============ J: lockup ============
 const J = $('Jcam');
@@ -375,6 +404,7 @@ rise('#kSub', 12.85, { y: 12, dur: 0.5 });
 rise('#kUrl', 13.2, { y: 10, dur: 0.5 });
 tl.set({}, {}, 15.5);
 
+let lastCam = camera(1.5);
 function render(t) {
   t = Math.max(0, t);
   tl.seek(t, false);
@@ -382,8 +412,7 @@ function render(t) {
 
   // A: ⌘ then ⌥ go down and stay held; the ask fills the pill
   if (t < 1.85) {
-    const out = clamp((t - 1.45) / 0.25);
-    $('A').style.opacity = 1 - out;
+    $('A').style.opacity = 1 - eo((t - 1.3) / 0.2);
     [['kc1', 815, 0], ['kc2', 1105, 0.07]].forEach(([id, cx, at]) => {
       const el = $(id), down = 9 * eo((t - at) / 0.06);
       el.style.left = (cx - 125) + 'px'; el.style.top = (330 - 125) + 'px'; el.style.transform = `translateY(${down}px)`;
@@ -394,41 +423,77 @@ function render(t) {
     chip.style.transform = `translateY(${((1 - cu) * 10).toFixed(1)}px)`;
   }
 
-  // B: Claude picks 7:00 and types a note; you talk over it; it picks 8:00, asks, books, adds it to Calendar
-  if (t >= 1.5 && t < 8.2) {
-    const cam = bCamera(t);
-    $('Bworld').style.opacity = clamp((t - 1.5) / 0.3);
-    B.style.transform = `translate(${cam.tx.toFixed(1)}px, ${cam.ty.toFixed(1)}px) scale(${cam.s.toFixed(4)})`;
-    $('wCal').style.opacity = clamp(1 - cam.back * 2.5);
-    $('wCal').querySelector('.tl').classList.toggle('off', t < 7.45);
-    let p;
-    if (t < FZ) p = tr1(t);
-    else if (t < 5.1) p = { ...FROZEN, lean: 0 };
-    else p = tr2(t);
-    lastP = p;
-    place(bClaude, p);
-    bClaude.style.opacity = clamp((t - 1.62) / 0.05) * (1 - cam.back);
+  if (t >= 1.5 && t < 12.05) {
+    const cam = camera(frameT(t)); lastCam = cam;   // the camera is sampled once per frame: pans stay sharp, only pointers get motion blur
+    $('M').style.opacity = eo((t - 1.5) / 0.25);
+    W.style.transform = `translate(${(960 - cam.x * cam.Z).toFixed(2)}px, ${(540 - cam.y * cam.Z).toFixed(2)}px) scale(${cam.Z.toFixed(4)})`;
+
+    // Claude on Lucia's and Calendar
+    const p = cPos(t), tc = frameT(t), pc = cPos(tc);
+    const cStop = eo((t - STOP) / 0.2), cStopC = eo((tc - STOP) / 0.2);
+    place(claude, { ...p, y: p.y + 20 * cStop }, { ...pc, y: pc.y + 20 * cStopC });
+    claude.style.opacity = clamp((t - 1.62) / 0.05) * (1 - cStop);
     const card = t < 1.75 ? 'Booking Lucia’s' : t < 2.2 ? 'Picking 7:00' : t < FZ ? 'Adding a note' : t < 4.82 ? 'no, make it 8.' : t < 5.9 ? 'Switching to 8:00'
       : t < 6.5 ? 'Reserve 8:00 for 2 on Friday?' : t < 6.58 ? 'Reserving' : t < 7.1 ? 'Reserved for 8:00' : t < 7.55 ? 'Adding it to Calendar' : 'Done. Dinner at 8.';
-    bCard.textContent = card; bCard.classList.toggle('turn', card.endsWith('?'));
-    bCard.style.opacity = clamp((t - 1.7) / 0.1);
+    cCard.textContent = card; cCard.classList.toggle('turn', card.endsWith('?'));
+    cCard.style.opacity = clamp((t - 1.7) / 0.1);
     const nt = Math.min(NOTE_TXT.length, Math.max(0, Math.floor((t - NOTE_AT) * NOTE_CPS)));
     $('wSaf').querySelector('.ntx').textContent = NOTE_TXT.slice(0, nt) + (t > NOTE_AT && nt < NOTE_TXT.length && Math.floor(t * 5) % 2 ? '|' : '');
     $('wSaf').querySelector('.ntp').style.opacity = nt ? 0 : 1;
-    CLICKS.forEach((c, i) => ringAt(bRings[i], c.x, c.y, c.at, t));
+    CLICKS.forEach((c, i) => ringAt(cRings[i], c.x, c.y, c.at, t));
     const sel = t < 2.02 ? -1 : t < 5.52 ? 1 : 3;
     $('wSaf').querySelectorAll('.slot').forEach((el, i) => el.classList.toggle('on', i === sel));
     const r = $('wSafR'), booked = t >= 6.53;
     r.textContent = booked ? 'Reserved · 8:00 PM  ✓' : 'Reserve'; r.style.background = booked ? '#1f8a4c' : '#111';
     r.style.transform = `scale(${t >= 6.5 && t < 6.58 ? 0.98 : 1})`;
     const ev = eo((t - 7.5) / 0.25); $('calEvt').style.opacity = ev; $('calEvt').style.transform = `scaleY(${lerp(0.9, 1, ev).toFixed(3)})`;
+
+    // the other four agents, each on its own beat
+    DW.forEach((w, i) => {
+      const q = w.tr(t), qc = w.tr(tc);
+      const stop = eo((t - STOP) / 0.2), sc = eo((tc - STOP) / 0.2);
+      place(w.ag, { x: w.x + q.x, y: w.y + q.y + 20 * stop, lean: q.lean }, { x: w.x + qc.x, y: w.y + qc.y + 20 * sc, lean: qc.lean });
+      w.ag.style.opacity = clamp((t - w.at) / 0.08) * (1 - stop);
+      w.card$.textContent = i === 0 && t > 9.85 ? 'Tests pass' : i === 1 && t > 10.9 ? 'Sent' : w.card;
+      const lastClick = w.clicks.filter(c => c <= t).pop();
+      if (lastClick !== undefined) { const p2 = w.tr(lastClick); ringAt(w.rg, w.x + p2.x, w.y + p2.y, lastClick, t); } else w.rg.style.opacity = 0;
+    });
+    // Codex
+    $('ln2').className = 'ln ' + (t < 8.7 ? '' : t >= 9.78 ? 'good' : 'bad');
+    $('ln6').innerHTML = '<i>7</i>' + (t < 9.3 ? '  return reserve(place, parse(time))' : '  return reserve(place, parse12h(time))');
+    const term = $('dTerm'); term.textContent = t < 9.8 ? '✕ 1 failing · expected "8:00 PM"' : '✓ 12 passing'; term.className = 'term' + (t >= 9.8 ? ' ok' : '');
+    // Gemini
+    $('dMail').textContent = typed(MAIL, t, 8.95, 30) + (t > 8.95 && t < 10.5 && Math.floor(t * 4) % 2 ? '|' : '');
+    $('dSend').style.transform = `scale(${t >= 10.85 && t < 10.93 ? 0.94 : 1})`;
+    $('dSend').style.opacity = t >= 10.9 ? 0.45 : 1;
+    // Cursor
+    FILES.forEach((f, i) => {
+      const at = CUR(i), row = $(`fr${i}`);
+      row.querySelector('span').textContent = t >= at + 0.06 ? `friday-dinner-0${i + 1}.jpg` : f;
+      row.className = 'row' + (t >= at + 0.06 ? ' new' : '') + (t >= at && t < at + 0.22 ? ' cur' : '');
+    });
+    // Antigravity
+    $('nItem').textContent = typed('Lucia’s (Fri)', t, 9.35, 22);
+    $('nAmt').textContent = typed('$120', t, 10.32, 30);
+    $('nNew').className = 'nr' + (t >= 9.3 && t < 10.5 ? ' cur' : '');
+    $('nTot').textContent = t >= 10.48 ? '$3,025' : '$2,905';
+
+    // the headline gets its own beat over the dimmed Mac; then esc, esc
+    const dim = Math.max(0.8 * eo((t - 9.95) / 0.25) * (1 - 0.15 * eo((t - 10.85) / 0.15)), 0.68 * eo((t - 11.0) / 0.2));
+    $('mDim').style.opacity = dim;
+    ESC.forEach((at, i) => {
+      const e = $(`esc${i + 1}`), d = 10 * eo((t - at) / 0.05) * (1 - eo((t - at - 0.12) / 0.08));
+      e.style.opacity = clamp((t - at) / 0.05);
+      e.style.left = (960 + (i ? 160 : -160) - 135) + 'px'; e.style.top = (430 - 115 + d) + 'px';
+    });
+    const bb = $('eBubble'); bb.style.left = (960 - bb.offsetWidth / 2) + 'px'; bb.style.top = '620px';
   }
 
-  // the voice pill
+  // the voice pill (screen space)
   if (t < 2.1) {
     voice('a', 'Listening', A_WORDS);
     const m = eio((t - 1.5) / 0.4);
-    voiceAt(A_TIMES, t, 960, lerp(655, 1000, m), lerp(1, 0.55, m), t < 1.1, 1 - eo((t - 1.9) / 0.2));
+    voiceAt(A_TIMES, t, 960, lerp(655, 1000, m), lerp(1, 0.55, m), t < 1.1, 1 - eo((t - 1.88) / 0.12));
   } else if (t >= 2.9 && t < 4.82) {
     voice('b', 'Listening', B_WORDS);
     const u = eo((t - 2.9) / 0.12);
@@ -436,62 +501,16 @@ function render(t) {
   } else if (t >= 4.82 && t < 6.1) {
     voice('c', 'Changing course', B_WORDS);
     const m = eio((t - 4.82) / 0.3), s = lerp(0.62, 0.5, m);
-    const sx = 960 + (lastP.x - 960) * S0, sy = 540 + (lastP.y - 540) * S0;
-    const bx = sx - 50 - vp.offsetWidth * 0.5 / 2;
-    voiceAt(B_TIMES.map(() => 0), t, lerp(960, bx, m), lerp(1000, sy, m), s, false, 1 - eo((t - 5.95) / 0.15));
+    const sp = toScreen(lastCam, cPos(t));
+    const bx = sp.x - 80 - vp.offsetWidth * 0.5 / 2;
+    voiceAt(B_TIMES.map(() => 0), t, lerp(960, bx, m), lerp(1000, sp.y, m), s, false, 1 - eo((t - 5.95) / 0.15));
   } else if (t >= 6.1 && t < 6.8) {
     voice('d', 'Listening', ['yes']);
     const u = eo((t - 6.12) / 0.12) * (1 - eo((t - 6.6) / 0.15));
     voiceAt([6.18], t, 960, 1000, 0.62, t < 6.4, u);
   } else vp.style.opacity = 0;
 
-  // D: five agents, five apps, each on its own beat; then esc, esc and they all stop
-  if (t >= 7.82 && t < 12.05) {
-    DW.forEach((w, i) => {
-      w.el.style.opacity = i === 0 ? (t < 8.2 ? 0 : 1) : clamp((t - 8.1 - i * 0.04) / 0.25);
-      const stop = eo((t - STOP) / 0.35), p = w.tr(t);
-      place(w.ag, { x: p.x, y: p.y + 30 * stop, lean: p.lean });
-      w.ag.style.opacity = clamp((t - w.at) / 0.08) * (1 - stop);
-      w.card$.textContent = i === 1 && t > 9.85 ? 'Tests pass' : i === 2 && t > 10.6 ? 'Sent' : w.card;
-      const lastClick = w.clicks.filter(c => c <= t).pop();
-      if (lastClick !== undefined) { const p2 = w.tr(lastClick); ringAt(w.rg, p2.x, p2.y, lastClick, t); } else w.rg.style.opacity = 0;
-    });
-    // Lucia's tile stays in its booked state
-    $('dSaf').querySelectorAll('.slot').forEach((el, i) => el.classList.toggle('on', i === 3));
-    $('dSaf').querySelector('.ntx').textContent = NOTE_TXT; $('dSaf').querySelector('.ntp').style.opacity = 0;
-    const dr = $('dSafR'); dr.textContent = 'Reserved · 8:00 PM  ✓'; dr.style.background = '#1f8a4c';
-    // Codex: the bad line, the fix, the test passes
-    $('ln2').className = 'ln ' + (t < 8.7 ? '' : t >= 9.78 ? 'good' : 'bad');
-    $('ln6').innerHTML = '<i>7</i>' + (t < 9.3 ? '  return api.reserve({ place, time: parse(time) })' : '  return api.reserve({ place, time: parse12h(time) })');
-    const term = $('dTerm'); term.textContent = t < 9.8 ? '✕ 1 failing · expected "8:00 PM"' : '✓ 12 passing'; term.className = 'term' + (t >= 9.8 ? ' ok' : '');
-    // Gemini: types the reply, then sends it
-    $('dMail').textContent = typed(MAIL, t, 9.05, 40) + (t > 9.05 && t < 10.2 && Math.floor(t * 4) % 2 ? '|' : '');
-    $('dSend').style.transform = `scale(${t >= 10.55 && t < 10.63 ? 0.94 : 1})`;
-    $('dSend').style.opacity = t >= 10.6 ? 0.45 : 1;
-    // Cursor: renames the photos one by one
-    FILES.forEach((f, i) => {
-      const at = CUR(i), row = $(`fr${i}`);
-      row.querySelector('span').textContent = t >= at + 0.06 ? `friday-dinner-0${i + 1}.jpg` : f;
-      row.className = 'row' + (t >= at + 0.06 ? ' new' : '') + (t >= at && t < at + 0.2 ? ' cur' : '');
-    });
-    // Antigravity: adds Friday's dinner to the budget
-    $('nItem').textContent = typed('Lucia’s (Fri)', t, 9.65, 30);
-    $('nAmt').textContent = typed('$120', t, 10.32, 30);
-    $('nNew').className = 'nr' + (t >= 9.6 && t < 10.5 ? ' cur' : '');
-    $('nTot').textContent = t >= 10.48 ? '$3,025' : '$2,905';
-    // esc, esc
-    const dimE = eo((t - 11.0) / 0.25);
-    $('dDim').style.opacity = dimE * 0.66;
-    ESC.forEach((at, i) => {
-      const e = $(`esc${i + 1}`), d = 10 * eo((t - at) / 0.05) * (1 - eo((t - at - 0.12) / 0.08));
-      e.style.opacity = clamp((t - at) / 0.05);
-      e.style.left = (960 + (i ? 160 : -160) - 135) + 'px'; e.style.top = (450 - 115 + d) + 'px';
-    });
-    const bb = $('eBubble'); bb.style.left = (960 - bb.offsetWidth / 2) + 'px'; bb.style.top = '640px';
-    const hd = $('dHead'); hd.style.left = '1440px'; hd.style.top = '410px';
-  }
-
-  // J: the pointer mark, the wordmark, the line
+  // J
   if (t >= 12.05) {
     const lk = $('jLock');
     lk.style.transform = `translate(${960 - lk.offsetWidth / 2}px, ${440 - lk.offsetHeight / 2}px)`;
