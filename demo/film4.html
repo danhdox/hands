@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <title>Hands: talk over it, any agent</title>
 <style>
-  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0b0c; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
   * { box-sizing: border-box; }
-  body { font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+  body { font-family: -apple-system, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
   .scene { position: absolute; inset: 0; overflow: hidden; visibility: hidden; }
   .abs { position: absolute; left: 0; top: 0; }
   #stage { position: absolute; inset: 0; background: linear-gradient(180deg, #121214 0%, #0b0b0c 100%); }
@@ -15,13 +15,14 @@
             box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.08), 0 24px 60px rgba(0,0,0,.5); }
 
   /* agent pointer (shipped shape), badge and card */
-  .agent { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 50; }
+  .agent { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 90; }
   .agent .arrow { position: absolute; left: 0; top: 0; overflow: visible; }
   .agent .badge { position: absolute; width: 18px; height: 18px; left: 12px; top: -37px; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
   .agent .acard { position: absolute; left: 36px; top: 6px; transform-origin: -36px -6px; border-radius: 9px; padding: 5px 9px 6px; font-size: 10.5px; font-weight: 600; white-space: nowrap;
                   color: #fff; background: rgba(24,24,28,.92); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18), 0 6px 18px rgba(0,0,0,.35); }
   .agent .acard.turn { background: #fff; color: #111; }
-  .ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 2.5px solid; opacity: 0; z-index: 49; }
+  .ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 2.5px solid; opacity: 0; z-index: 89; }
+  .upt { position: absolute; left: 0; top: 0; z-index: 95; transform-origin: 0 0; }
 
   /* A: keys */
   .key { position: absolute; width: 250px; height: 250px; border-radius: 52px; display: flex; align-items: center; justify-content: center;
@@ -32,7 +33,7 @@
   #aChip b { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #E8743B; margin-right: 12px; vertical-align: 2px; }
 
   /* the voice pill */
-  #vPill { position: absolute; left: 0; top: 0; z-index: 70; transform-origin: 50% 50%; opacity: 0;
+  #vPill { position: absolute; left: 0; top: 0; z-index: 100; transform-origin: 50% 50%; opacity: 0;
            display: flex; align-items: center; gap: 30px; padding: 30px 52px 32px 38px; border-radius: 999px; white-space: nowrap; }
   #vPill .wave { display: flex; align-items: center; gap: 7px; height: 70px; }
   #vPill .wave i { display: block; width: 8px; border-radius: 4px; background: #fff; }
@@ -40,93 +41,121 @@
   #vPill .txt { font-size: 66px; font-weight: 600; letter-spacing: -0.03em; color: #fff; }
   #vPill .txt span { display: inline-block; margin-right: .24em; }
 
-  /* the Mac: wallpaper, menu bar, Dock, windows, all in desktop coordinates */
-  #world { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
-  #wall { position: absolute; inset: 0; background: linear-gradient(165deg, #252b3b 0%, #171b27 48%, #0e1016 100%); }
-  #menubar { position: absolute; left: 0; top: 0; right: 0; height: 32px; z-index: 40; display: flex; align-items: center; padding: 0 18px; gap: 22px;
-             font-size: 14.5px; font-weight: 500; color: rgba(255,255,255,.92); background: rgba(16,18,26,.5); backdrop-filter: blur(20px); }
-  #menubar .apple { font-size: 17px; margin-right: 2px; }
+  /* ---------- the Mac (1920×1080 = a 1440×900 pt screen at 4/3) ---------- */
+  #cam { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .desk { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; transform-origin: 0 0;
+          background: linear-gradient(165deg, #2a3145 0%, #1a1f2d 50%, #0f1118 100%); }
+  #menubar { position: absolute; left: 0; top: 0; right: 0; height: 32px; z-index: 80; display: flex; align-items: center; padding: 0 22px; gap: 26px;
+             font-size: 17px; font-weight: 500; color: rgba(255,255,255,.94); background: rgba(18,20,28,.42); backdrop-filter: blur(24px); }
+  #menubar .apple { font-size: 19px; }
   #menubar b { font-weight: 700; }
-  #menubar .right { margin-left: auto; display: flex; align-items: center; gap: 18px; }
-  #dock { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
-          border-radius: 22px; background: rgba(255,255,255,.13); backdrop-filter: blur(24px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 10px 30px rgba(0,0,0,.35); }
-  #dock .ic { width: 54px; height: 54px; border-radius: 13px; position: relative; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
-  #dock .sep { width: 1px; height: 44px; background: rgba(255,255,255,.25); margin: 0 2px; }
-  .wrap { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-  .win { position: absolute; left: 0; top: 0; border-radius: 22px; overflow: hidden; background: #fff; color: #111;
-         box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 30px 80px rgba(0,0,0,.55), 0 10px 26px rgba(0,0,0,.35); }
-  .wrap.s1 > .win { border-radius: 12px; }
-  .tb { height: 54px; display: flex; align-items: center; padding: 0 20px; background: linear-gradient(#f7f7f8, #efeff1); border-bottom: 1px solid #e2e2e5; position: relative; }
-  .s1 .tb { height: 40px; padding: 0 14px; }
-  .tl { display: flex; gap: 9px; } .tl i { width: 13px; height: 13px; border-radius: 50%; background: #ff5f57; display: block; }
-  .s1 .tl { gap: 7px; } .s1 .tl i { width: 11px; height: 11px; }
-  .tl i:nth-child(2) { background: #febc2e; } .tl i:nth-child(3) { background: #28c840; }
-  .tl.off i { background: #d4d4d8 !important; }
-  .url { position: absolute; left: 50%; top: 11px; transform: translateX(-50%); height: 32px; border-radius: 9px; background: #e6e6e9; font-size: 15px; color: #444;
-         display: flex; align-items: center; padding: 0 70px; font-weight: 500; white-space: nowrap; }
-  .s1 .url { top: 8px; height: 24px; font-size: 13px; padding: 0 26px; border-radius: 7px; }
-  .url b { color: #9a9a9f; font-weight: 500; }
-  .luHero { position: absolute; left: 0; top: 54px; width: 700px; bottom: 0;
-            background: radial-gradient(700px 600px at 30% 75%, #a94c2a 0%, #6a2916 45%, #2a120b 100%); overflow: hidden; }
-  .luHero .lg { position: absolute; left: 64px; bottom: 96px; font-family: "New York", "Iowan Old Style", Georgia, serif; font-style: italic; font-size: 150px; color: #fff4ea; letter-spacing: -0.02em; line-height: 1; }
-  .luHero .nav { position: absolute; left: 70px; top: 44px; font-size: 21px; color: rgba(255,240,228,.85); font-weight: 500; }
-  .luHero .plate { position: absolute; right: -150px; top: 80px; width: 520px; height: 520px; border-radius: 50%;
-            background: radial-gradient(circle at 42% 38%, #fbf3ea 0 34%, #e9dccd 35% 48%, #f6efe6 49% 66%, rgba(0,0,0,.25) 67%, rgba(0,0,0,0) 72%); }
-  .luHero .sauce b { position: absolute; width: 38px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fffaf0, #f1e4cc); }
-  .luHero .sauce em { position: absolute; width: 30px; height: 14px; border-radius: 50% 0; background: linear-gradient(135deg, #5c9a3a, #2f6b1f); }
-  .luHero .sauce { position: absolute; right: -10px; top: 220px; width: 230px; height: 230px; border-radius: 50%;
-            background: radial-gradient(circle at 45% 40%, #e2552d, #b63a1b 60%, #8e2a12); box-shadow: inset 0 -6px 18px rgba(0,0,0,.3); }
-  .bk { position: absolute; left: 770px; top: 54px; right: 0; bottom: 0; padding: 60px 66px; }
-  .bk h2 { margin: 0 0 30px; font-size: 46px; font-weight: 650; letter-spacing: -0.03em; color: #111; }
-  .field { display: flex; justify-content: space-between; align-items: center; height: 70px; border-radius: 16px; border: 1.5px solid #e3e3e6; padding: 0 24px;
-           font-size: 22px; color: #111; font-weight: 500; margin-bottom: 14px; }
-  .field span { color: #8a8a90; }
-  .bk .lbl { font-size: 20px; font-weight: 600; color: #6a6a70; margin: 26px 0 14px; }
-  .slot { position: absolute; width: 180px; height: 70px; border-radius: 16px; border: 1.5px solid #e3e3e6; background: #fff; font-size: 24px; font-weight: 600;
-          display: flex; align-items: center; justify-content: center; color: #111; }
-  .slot.on { background: #111; border-color: #111; color: #fff; }
-  .cal .day { position: absolute; left: 0; right: 0; top: 54px; bottom: 0; background: #fff; }
-  .cal .dh { position: absolute; left: 30px; top: 22px; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; color: #111; }
-  .cal .dh span { color: #E8433B; }
-  .cal .hr { position: absolute; left: 30px; font-size: 15px; color: #9a9aa0; font-weight: 500; }
-  .cal .hl { position: absolute; left: 96px; right: 24px; height: 1px; background: #ececef; }
-  .ev { position: absolute; left: 104px; right: 30px; border-radius: 10px; padding: 10px 14px; font-size: 18px; font-weight: 600; line-height: 1.25; }
-  .ev small { display: block; font-weight: 500; font-size: 15px; opacity: .75; }
-  #calEvt { background: #E8743B; color: #fff; transform-origin: 50% 0; }
-  .code { background: #16161a; color: #d8d8de; }
-  .code .tb { background: linear-gradient(#26262b, #1f1f24); border-bottom: 1px solid #2c2c32; }
-  .code .url { background: #2c2c32; color: #bbb; }
-  .ln { position: absolute; left: 0; right: 0; height: 26px; font-family: "SF Mono", Menlo, monospace; font-size: 14.5px; padding-left: 50px; line-height: 26px; white-space: pre; }
-  .ln i { position: absolute; left: 12px; width: 26px; text-align: right; font-style: normal; color: #55555d; }
-  .ln.bad { background: rgba(232,67,59,.16); } .ln.good { background: rgba(40,200,64,.16); }
-  .term { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; background: #0f0f12; border-top: 1px solid #2c2c32; font-family: "SF Mono", Menlo, monospace; font-size: 14.5px; padding: 16px 18px; color: #e8433b; }
-  .term.ok { color: #3fd46b; }
-  .mail .bodyM { position: absolute; left: 0; right: 0; top: 40px; bottom: 0; padding: 18px 24px; font-size: 17px; line-height: 1.5; color: #222; }
-  .mail .mh { font-size: 14px; color: #8a8a90; border-bottom: 1px solid #ececef; padding: 7px 0; }
-  .mail .mh b { color: #222; font-weight: 600; }
-  .send { position: absolute; right: 12px; top: 7px; height: 26px; padding: 0 14px; border-radius: 7px; background: #2f7cf6; color: #fff; font-size: 13.5px; font-weight: 600;
-          display: flex; align-items: center; }
-  .row { position: absolute; left: 0; right: 0; height: 40px; display: flex; align-items: center; padding-left: 58px; font-size: 16px; color: #222; border-bottom: 1px solid #f0f0f2; }
-  .row i { position: absolute; left: 20px; width: 24px; height: 18px; border-radius: 4px; background: linear-gradient(135deg, #8ec5ff, #4a86e8); }
-  .row.new { color: #111; font-weight: 600; }
-  .row.cur { background: #e7f0ff; }
-  .num h3 { position: absolute; left: 24px; top: 56px; margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: #111; }
-  .nr { position: absolute; left: 14px; right: 14px; height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px;
-        font-size: 16px; color: #222; border-bottom: 1px solid #ececef; }
-  .nr.hd { color: #8a8a90; font-size: 13px; font-weight: 600; }
-  .nr.tot { font-weight: 700; border-bottom: none; border-top: 2px solid #111; }
-  .nr.cur { box-shadow: inset 0 0 0 2px #2f7cf6; border-radius: 4px; }
+  #menubar .right { margin-left: auto; display: flex; align-items: center; gap: 22px; }
+  #dock { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); z-index: 80; display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+          border-radius: 24px; background: rgba(255,255,255,.16); backdrop-filter: blur(24px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), 0 10px 30px rgba(0,0,0,.3); }
+  #dock .ic { width: 58px; height: 58px; border-radius: 14px; position: relative; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+  #dock .sep { width: 1px; height: 46px; background: rgba(255,255,255,.28); margin: 0 3px; }
 
-  /* screen-space overlays on the Mac scene */
+  .mw { position: absolute; border-radius: 22px; overflow: hidden; background: #fff; color: #1d1d1f; font-size: 17px;
+        box-shadow: 0 0 0 1px rgba(0,0,0,.18), 0 34px 80px rgba(0,0,0,.42), 0 8px 22px rgba(0,0,0,.22); }
+  .mw.dark { background: #1e1e1e; color: #d4d4d4; box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 34px 80px rgba(0,0,0,.5); }
+  .tbar { position: absolute; left: 0; right: 0; top: 0; height: 69px; display: flex; align-items: center; background: #f5f5f7; border-bottom: 1px solid #dcdcde; color: #6e6e73; }
+  .dark .tbar { background: #2a2a2c; border-bottom-color: #111; color: #9a9aa0; }
+  .lights { position: absolute; left: 22px; top: 26px; display: flex; gap: 10.5px; z-index: 3; }
+  .lights i { width: 16px; height: 16px; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.18); }
+  .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .inact .lights i { background: #d9d9dc !important; }
+  .dark.inact .lights i { background: #4a4a4e !important; }
+  .inact .tbar { background: #fafafb; }
+  .dark.inact .tbar { background: #262628; }
+  .tbtn { position: absolute; top: 0; height: 69px; display: flex; align-items: center; justify-content: center; }
+  .side { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(236,236,240,.96); border-right: 1px solid #dcdcde; padding-top: 84px; }
+  .side h6 { margin: 14px 20px 6px; font-size: 14px; font-weight: 700; color: #8e8e93; }
+  .side .it { height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 14px; margin: 0 10px; border-radius: 8px; font-size: 17px; color: #1d1d1f; }
+  .side .it.sel { background: rgba(0,0,0,.09); }
+  .side .it svg { color: #2f7cf6; flex: none; }
+  .seg { display: flex; background: #e3e3e6; border-radius: 9px; padding: 2px; font-size: 15px; font-weight: 500; color: #1d1d1f; }
+  .seg span { padding: 6px 20px; border-radius: 7px; }
+  .seg span.on { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .addr { position: absolute; top: 14px; height: 41px; border-radius: 11px; background: #e8e8eb; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 17px; color: #1d1d1f; }
+  .tabs { position: absolute; left: 0; right: 0; top: 69px; height: 42px; background: #e4e4e7; border-bottom: 1px solid #d4d4d8; display: flex; }
+  .tabs div { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; color: #4a4a4f; border-right: 1px solid #d4d4d8; white-space: nowrap; overflow: hidden; }
+  .tabs div.on { background: #fafafa; color: #1d1d1f; font-weight: 500; }
+  .tabs i { width: 16px; height: 16px; border-radius: 4px; display: inline-block; flex: none; }
+
+  /* Lucia's site */
+  .luHero { position: absolute; left: 0; top: 111px; width: 700px; bottom: 0; background: radial-gradient(700px 600px at 30% 75%, #a94c2a 0%, #6a2916 45%, #2a120b 100%); overflow: hidden; }
+  .luHero .lg { position: absolute; left: 60px; bottom: 90px; font-family: "New York", "Iowan Old Style", Georgia, serif; font-style: italic; font-size: 130px; color: #fff4ea; letter-spacing: -0.02em; line-height: 1; }
+  .luHero .nav { position: absolute; left: 64px; top: 40px; font-size: 20px; color: rgba(255,240,228,.85); font-weight: 500; }
+  .luHero .plate { position: absolute; right: -170px; top: 90px; width: 500px; height: 500px; border-radius: 50%;
+            background: radial-gradient(circle at 42% 38%, #fbf3ea 0 34%, #e9dccd 35% 48%, #f6efe6 49% 66%, rgba(0,0,0,.25) 67%, rgba(0,0,0,0) 72%); }
+  .luHero .sauce { position: absolute; right: -40px; top: 225px; width: 220px; height: 220px; border-radius: 50%; background: radial-gradient(circle at 45% 40%, #e2552d, #b63a1b 60%, #8e2a12); }
+  .bk h2 { position: absolute; margin: 0; font-size: 36px; font-weight: 650; letter-spacing: -0.025em; color: #111; }
+  .fld { position: absolute; height: 52px; border-radius: 12px; border: 1.5px solid #e1e1e4; display: flex; justify-content: space-between; align-items: center; padding: 0 18px; font-size: 18px; color: #111; font-weight: 500; }
+  .fld span { color: #8a8a90; }
+  .slot { position: absolute; width: 180px; height: 52px; border-radius: 12px; border: 1.5px solid #e1e1e4; background: #fff; font-size: 19px; font-weight: 600; display: flex; align-items: center; justify-content: center; color: #111; }
+  .slot.on { background: #111; border-color: #111; color: #fff; }
+  .lblT { position: absolute; font-size: 17px; font-weight: 600; color: #6a6a70; }
+
+  /* Notes */
+  .nlist .row { height: 78px; padding: 12px 20px; border-bottom: 1px solid #ececef; margin: 0 10px; }
+  .nlist .row b { display: block; font-size: 17px; font-weight: 700; color: #1d1d1f; }
+  .nlist .row small { font-size: 15px; color: #8e8e93; }
+  .nlist .row.sel { background: #fbe39a; border-radius: 10px; border-bottom-color: transparent; }
+
+  /* Calendar */
+  .cH { position: absolute; font-size: 15px; color: #8e8e93; font-weight: 500; }
+  .cL { position: absolute; height: 1px; background: #e8e8eb; }
+  .cE { position: absolute; border-radius: 8px; padding: 8px 14px; font-size: 17px; font-weight: 600; line-height: 1.3; border-left: 4px solid; }
+  .cE small { display: block; font-weight: 500; font-size: 15px; opacity: .8; }
+
+  /* Code */
+  .ft { font-size: 16px; color: #c5c5c5; }
+  .ft div { height: 30px; display: flex; align-items: center; padding-left: 22px; gap: 8px; white-space: nowrap; }
+  .ft div.sel { background: #37373d; }
+  .ln { position: absolute; left: 0; right: 0; height: 28px; font-family: "SF Mono", Menlo, monospace; font-size: 17px; padding-left: 70px; line-height: 28px; white-space: pre; color: #d4d4d4; }
+  .ln i { position: absolute; left: 14px; width: 36px; text-align: right; font-style: normal; color: #6e7681; }
+  .ln.bad { background: rgba(232,67,59,.16); } .ln.good { background: rgba(40,200,64,.16); }
+
+  /* Mail */
+  .mrow { height: 96px; padding: 12px 22px; border-bottom: 1px solid #ececef; font-size: 15px; color: #6e6e73; line-height: 1.35; }
+  .mrow b { display: flex; justify-content: space-between; font-size: 17px; color: #1d1d1f; }
+  .mrow b em { font-style: normal; font-weight: 400; font-size: 14px; color: #8e8e93; }
+  .mrow div { color: #1d1d1f; }
+  .mrow.sel { background: #2f7cf6; color: rgba(255,255,255,.85); border-radius: 10px; margin: 0 8px; }
+  .mrow.sel b, .mrow.sel div, .mrow.sel b em { color: #fff; }
+  .mh2 { height: 48px; border-bottom: 1px solid #ececef; display: flex; align-items: center; gap: 10px; font-size: 17px; color: #8e8e93; padding: 0 26px; }
+  .mh2 b { color: #1d1d1f; font-weight: 500; }
+
+  /* Finder */
+  .frow { position: absolute; left: 0; right: 0; height: 38px; display: flex; align-items: center; font-size: 17px; color: #1d1d1f; }
+  .frow:nth-child(even) { background: #f5f5f7; }
+  .frow span { position: absolute; }
+  .frow .nm { left: 58px; } .frow .dt { left: 560px; color: #6e6e73; } .frow .sz { left: 860px; color: #6e6e73; } .frow .kd { left: 1000px; color: #6e6e73; }
+  .frow i { position: absolute; left: 22px; width: 26px; height: 22px; border-radius: 3px; background: linear-gradient(135deg, #f0b27a, #c0622f); box-shadow: inset 0 0 0 1.5px #fff, 0 0 0 .5px #bbb; }
+  .frow.sel { background: #2f7cf6 !important; }
+  .frow.sel span { color: #fff; }
+
+  /* Numbers */
+  .nbtn { position: absolute; top: 8px; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12.5px; color: #6e6e73; }
+  .nbtn div { width: 30px; height: 26px; border-radius: 6px; background: #e3e3e7; }
+  .ncell { position: absolute; height: 42px; display: flex; align-items: center; padding: 0 14px; font-size: 18px; color: #1d1d1f; border-right: 1px solid #d6d6da; border-bottom: 1px solid #d6d6da; }
+  .ncell.h { background: #f1f1f4; font-weight: 600; color: #6e6e73; font-size: 16px; }
+  .ncell.r { justify-content: flex-end; }
+  .ncell.cur { box-shadow: inset 0 0 0 2.5px #2f7cf6; }
+
+  /* Mission Control */
+  #mc { position: absolute; inset: 0; background: linear-gradient(165deg, #1f2433 0%, #12151e 60%, #0a0b10 100%); }
+  .thumbLab { position: absolute; font-size: 15px; font-weight: 500; color: rgba(255,255,255,.85); text-align: center; width: 240px; }
+  .thumbBox { position: absolute; width: 240px; height: 135px; border-radius: 8px; box-shadow: 0 8px 20px rgba(0,0,0,.4); }
   #mDim { position: absolute; inset: 0; background: #050506; opacity: 0; z-index: 60; }
-  #dHead { position: absolute; left: 0; right: 0; top: 380px; text-align: center; z-index: 65; }
-  #dHead .head { font-size: 150px; }
-  #dHead .sub { font-size: 36px; font-weight: 500; letter-spacing: -0.01em; color: rgba(255,255,255,.72); margin-top: 30px; }
   .esc { position: absolute; width: 270px; height: 230px; border-radius: 52px; display: flex; align-items: center; justify-content: center; z-index: 66;
          font-size: 104px; font-weight: 500; letter-spacing: -0.03em; color: #fff; opacity: 0;
          background: linear-gradient(180deg, #34343a 0%, #1d1d21 55%, #151518 100%);
          box-shadow: inset 0 1.5px 0 rgba(255,255,255,.2), inset 0 -3px 0 rgba(0,0,0,.55), 0 30px 70px rgba(0,0,0,.7); }
   #eBubble { position: absolute; padding: 18px 32px 20px; border-radius: 22px; font-size: 40px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; z-index: 67; }
+  #tHead { position: absolute; left: 0; right: 0; top: 400px; text-align: center; }
+  #tHead .head { font-size: 150px; }
+  #tHead .sub { font-size: 36px; font-weight: 500; letter-spacing: -0.01em; color: rgba(255,255,255,.72); margin-top: 30px; }
 
   /* J: lockup */
   #jLock { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 34px; }
@@ -141,7 +170,9 @@
 <body>
 <div id="stage"></div>
 <div class="scene" id="A"><div class="abs" id="Acam" style="width:1920px;height:1080px"></div></div>
-<div class="scene" id="M"><div id="world"><div id="wall"></div></div><div id="mDim"></div></div>
+<div class="scene" id="M"><div id="cam"></div></div>
+<div class="scene" id="T"></div>
+<div class="scene" id="C"><div id="mc"></div><div id="mDim"></div></div>
 <div class="scene" id="J"><div class="abs" id="Jcam" style="width:1920px;height:1080px"></div></div>
 <div id="vPill" class="dglass"></div>
 
@@ -239,8 +270,44 @@ const tl = gsap.timeline({ paused: true, defaults: { ease: 'power3.out' } });
 const rise = (targets, at, o = {}) => tl.fromTo(targets, { opacity: 0, y: o.y ?? 14 },
   { opacity: 1, y: 0, duration: o.dur ?? 0.4, stagger: o.stagger ?? 0, immediateRender: false }, at);
 
-// Beats sit on the score: 120 bpm; the track's breakdown is 3.0–5.0 with the drop at 5.0.
-const SCENES = { A: [0, 1.85], M: [1.5, 12.05], J: [12.05, 15.51] };
+// Beats sit on the score: 120 bpm; breakdown 3.0–5.0, drop at 5.0, music cut on the second esc at 11.5.
+const SCENES = { A: [0, 1.85], M: [1.5, 10.0], T: [10.0, 10.7], C: [10.7, 12.05], J: [12.05, 15.51] };
+
+// ---------- SF-Symbol-like line icons
+const svg = (w, h, body, sw = 1.7) => `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const IC = {
+  sidebar: svg(24, 20, '<rect x="1.5" y="1.5" width="21" height="17" rx="4"/><line x1="9" y1="1.5" x2="9" y2="18.5"/>'),
+  back: svg(14, 22, '<polyline points="11,3 3,11 11,19"/>', 2.2), fwd: svg(14, 22, '<polyline points="3,3 11,11 3,19"/>', 2.2),
+  share: svg(20, 24, '<path d="M6 9H3.5v13h13V9H14"/><line x1="10" y1="2" x2="10" y2="15"/><polyline points="6,6 10,2 14,6"/>'),
+  plus: svg(20, 20, '<line x1="10" y1="2" x2="10" y2="18"/><line x1="2" y1="10" x2="18" y2="10"/>', 2),
+  tabsI: svg(24, 22, '<rect x="1.5" y="6" width="15" height="14" rx="3"/><path d="M6 6V4a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 22 4v10.5a2.5 2.5 0 0 1-2.5 2.5h-3"/>'),
+  search: svg(20, 20, '<circle cx="8.5" cy="8.5" r="6.5"/><line x1="13.5" y1="13.5" x2="18.5" y2="18.5"/>', 2),
+  lock: svg(12, 16, '<rect x="1.5" y="7" width="9" height="7.5" rx="1.5"/><path d="M3.5 7V5a2.5 2.5 0 0 1 5 0v2"/>', 1.5),
+  airdrop: svg(20, 20, '<circle cx="10" cy="10" r="2"/><path d="M5.5 14.5a6.5 6.5 0 1 1 9 0"/><path d="M2.6 17.4a10.5 10.5 0 1 1 14.8 0"/>'),
+  clock: svg(20, 20, '<circle cx="10" cy="10" r="8"/><polyline points="10,5 10,10 13.5,12"/>'),
+  apps: svg(20, 20, '<path d="M4 17l6-14 6 14"/><line x1="6.5" y1="12" x2="13.5" y2="12"/>'),
+  desktop: svg(22, 20, '<rect x="1.5" y="2" width="19" height="12" rx="2"/><line x1="7" y1="18" x2="15" y2="18"/>'),
+  doc: svg(18, 22, '<path d="M3 2h8l5 5v13H3z"/><polyline points="11,2 11,7 16,7"/>'),
+  down: svg(20, 20, '<circle cx="10" cy="10" r="8"/><line x1="10" y1="5" x2="10" y2="14"/><polyline points="6.5,10.5 10,14 13.5,10.5"/>'),
+  disk: svg(22, 18, '<rect x="1.5" y="3" width="19" height="12" rx="2.5"/><circle cx="16.5" cy="9" r="1"/>'),
+  grid: svg(20, 20, '<rect x="2" y="2" width="6.5" height="6.5" rx="1.5"/><rect x="11.5" y="2" width="6.5" height="6.5" rx="1.5"/><rect x="2" y="11.5" width="6.5" height="6.5" rx="1.5"/><rect x="11.5" y="11.5" width="6.5" height="6.5" rx="1.5"/>'),
+  list: svg(20, 18, '<line x1="6" y1="3" x2="18" y2="3"/><line x1="6" y1="9" x2="18" y2="9"/><line x1="6" y1="15" x2="18" y2="15"/><circle cx="2" cy="3" r=".6"/><circle cx="2" cy="9" r=".6"/><circle cx="2" cy="15" r=".6"/>'),
+  compose: svg(22, 22, '<path d="M10 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6"/><path d="M17 2.5l2.5 2.5L11 13.5 8 14.5 9 11.5z"/>'),
+  trash: svg(20, 22, '<line x1="2" y1="5" x2="18" y2="5"/><path d="M7 5V2.5h6V5"/><path d="M4 5l1 15h10l1-15"/>'),
+  archive: svg(22, 20, '<rect x="1.5" y="2" width="19" height="5" rx="1"/><path d="M3 7v11h16V7"/><line x1="8.5" y1="11" x2="13.5" y2="11"/>'),
+  reply: svg(22, 18, '<polyline points="8,2 2,8 8,14"/><path d="M2 8h11a7 7 0 0 1 7 7v1"/>'),
+  send: svg(22, 22, '<path d="M2 10.5L20 2l-6.5 18-3.5-7.5z"/><line x1="10" y1="12.5" x2="20" y2="2"/>'),
+  folder: svg(22, 18, '<path d="M1.5 4a2 2 0 0 1 2-2h5l2 2.5h8a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/>'),
+  filesI: svg(24, 24, '<path d="M5 3h9l5 5v13H5z"/><polyline points="14,3 14,8 19,8"/>'), searchI: svg(24, 24, '<circle cx="10.5" cy="10.5" r="7"/><line x1="16" y1="16" x2="21.5" y2="21.5"/>'),
+  branch: svg(24, 24, '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="8" r="2.5"/><line x1="6" y1="7.5" x2="6" y2="16.5"/><path d="M18 10.5c0 4-12 3-12 6"/>'),
+  chevD: svg(12, 12, '<polyline points="2,4 6,8 10,4"/>', 1.8),
+};
+function chrome({ x, y, w, h, act = false, dark = false, tb = '', body = '', id = '', z = 1, cls = '' }) {
+  return `<div class="mw ${dark ? 'dark' : ''} ${act ? '' : 'inact'} ${cls}" ${id ? `id="${id}"` : ''} style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${z}">
+    ${body}<div class="tbar">${tb}</div><div class="lights"><i></i><i></i><i></i></div></div>`;
+}
+const tbtn = (x, html, extra = '') => `<div class="tbtn" style="left:${x}px;${extra}">${html}</div>`;
+const blackPointer = `<svg width="26" height="38" viewBox="0 0 13 19" style="overflow:visible"><path d="M1 1 L1 15.5 L4.6 12.2 L7.1 18 L9.3 17.1 L6.9 11.4 L11.8 11.4 Z" fill="#000" stroke="#fff" stroke-width="1.1" stroke-linejoin="round"/></svg>`;
 
 // ============ the voice pill ============
 const vp = $('vPill');
@@ -270,126 +337,211 @@ A.insertAdjacentHTML('beforeend', `<div class="key" id="kc1">⌘</div><div class
 const A_WORDS = ['Book', 'Lucia’s', 'for', 'Friday', 'at', '7'];
 const A_TIMES = A_WORDS.map((_, i) => -0.45 + i * 0.18);
 
-// ============ the Mac ============
-const W = $('world');
-const handsGlyph = `<svg width="15" height="15" viewBox="0 0 22 22" style="overflow:visible"><path d="${PATH}" fill="${ORANGE}" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
-W.insertAdjacentHTML('beforeend', `<div id="menubar"><span class="apple"></span><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span>
-  <div class="right">${handsGlyph}<span style="display:inline-block;width:24px;height:12px;border:1.5px solid rgba(255,255,255,.8);border-radius:3.5px;position:relative"><i style="position:absolute;left:1.5px;top:1.5px;bottom:1.5px;width:14px;background:#fff;border-radius:1.5px"></i></span><span>Wed Dec 17&nbsp;&nbsp;7:52 PM</span></div></div>`);
+// ============ the Mac: six Spaces ============
+const CAM = $('cam');
+const handsGlyph = `<svg width="17" height="17" viewBox="0 0 22 22" style="overflow:visible"><path d="${PATH}" fill="${ORANGE}" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+const MENUS = {
+  Notes: ['File', 'Edit', 'Format', 'View', 'Window', 'Help'], Calendar: ['File', 'Edit', 'View', 'Window', 'Help'], Code: ['File', 'Edit', 'Selection', 'View', 'Go', 'Terminal', 'Help'],
+  Mail: ['File', 'Edit', 'View', 'Mailbox', 'Message', 'Format', 'Window', 'Help'], Finder: ['File', 'Edit', 'View', 'Go', 'Window', 'Help'], Numbers: ['File', 'Edit', 'Insert', 'Table', 'Organise', 'Format', 'Arrange', 'View', 'Window', 'Help'],
+};
+const desks = [0, 1, 2, 3, 4, 5].map(i => { const d = document.createElement('div'); d.className = 'desk'; d.id = 'k' + (i + 1); CAM.appendChild(d); return d; });
+CAM.insertAdjacentHTML('beforeend', `<div id="menubar"></div>`);
 const dockIcon = (bg, inner = '') => `<div class="ic" style="background:${bg}">${inner}</div>`;
-W.insertAdjacentHTML('beforeend', `<div id="dock">
+CAM.insertAdjacentHTML('beforeend', `<div id="dock">
   ${dockIcon('linear-gradient(90deg,#6fb6ff 50%,#e9f2fb 50%)')}
-  ${dockIcon('linear-gradient(#f4f6fa,#dfe4ec)', '<div style="position:absolute;left:7px;top:7px;width:40px;height:40px;border-radius:50%;background:radial-gradient(circle,#4fb2ff,#1f6fe0)"></div><div style="position:absolute;left:25px;top:10px;width:4px;height:34px;background:linear-gradient(#ff3b30 50%,#fff 50%);transform:rotate(45deg)"></div>')}
-  ${dockIcon('#fff', '<div style="position:absolute;left:0;right:0;top:0;height:15px;background:#ff3b30"></div><div style="position:absolute;left:0;right:0;top:15px;text-align:center;font-size:27px;font-weight:600;color:#222">17</div>')}
-  ${dockIcon('linear-gradient(#5ab8ff,#1f78f0)', '<div style="position:absolute;left:11px;top:16px;width:32px;height:22px;border-radius:3px;background:#fff"></div><div style="position:absolute;left:14px;top:12px;width:26px;height:26px;border-right:2px solid #8ab8ef;border-bottom:2px solid #8ab8ef;transform:scaleY(.5) rotate(45deg)"></div>')}
-  ${dockIcon('linear-gradient(#3ccf6e,#1c9e4a)', '<div style="position:absolute;left:12px;bottom:12px;width:7px;height:14px;background:#fff;border-radius:1px"></div><div style="position:absolute;left:23px;bottom:12px;width:7px;height:26px;background:#fff;border-radius:1px"></div><div style="position:absolute;left:34px;bottom:12px;width:7px;height:20px;background:#fff;border-radius:1px"></div>')}
-  ${dockIcon('#1f1f24', '<div style="position:absolute;left:10px;top:12px;font:600 18px SF Mono,Menlo,monospace;color:#e6e6ea">&gt;_</div>')}
-  ${dockIcon('linear-gradient(#2b3450,#1a1f30)', '<div style="position:absolute;left:0;right:0;top:15px;text-align:center;font:600 18px SF Mono,Menlo,monospace;color:#9fb3ff">&lt;/&gt;</div>')}
+  ${dockIcon('linear-gradient(#f4f6fa,#dfe4ec)', '<div style="position:absolute;left:8px;top:8px;width:42px;height:42px;border-radius:50%;background:radial-gradient(circle,#4fb2ff,#1f6fe0)"></div><div style="position:absolute;left:27px;top:10px;width:4px;height:38px;background:linear-gradient(#ff3b30 50%,#fff 50%);transform:rotate(45deg)"></div>')}
+  ${dockIcon('#fff', '<div style="position:absolute;left:0;right:0;top:4px;text-align:center;font-size:11px;font-weight:600;color:#ff3b30">WED</div><div style="position:absolute;left:0;right:0;top:15px;text-align:center;font-size:30px;font-weight:400;color:#222">17</div>')}
+  ${dockIcon('linear-gradient(#5ab8ff,#1f78f0)', '<div style="position:absolute;left:12px;top:18px;width:34px;height:23px;border-radius:3px;background:#fff"></div>')}
+  ${dockIcon('linear-gradient(#ffe27a,#f5c84a)', '<div style="position:absolute;left:0;right:0;top:0;height:14px;background:#f2b632"></div><div style="position:absolute;left:10px;right:10px;top:24px;height:2px;background:#c9a23a;box-shadow:0 8px 0 #c9a23a,0 16px 0 #c9a23a"></div>')}
+  ${dockIcon('linear-gradient(#3ccf6e,#1c9e4a)', '<div style="position:absolute;left:13px;bottom:13px;width:8px;height:15px;background:#fff;border-radius:1px"></div><div style="position:absolute;left:25px;bottom:13px;width:8px;height:28px;background:#fff;border-radius:1px"></div><div style="position:absolute;left:37px;bottom:13px;width:8px;height:21px;background:#fff;border-radius:1px"></div>')}
+  ${dockIcon('linear-gradient(#2b3450,#1a1f30)', '<div style="position:absolute;left:0;right:0;top:16px;text-align:center;font:600 19px SF Mono,Menlo,monospace;color:#9fb3ff">&lt;/&gt;</div>')}
   <div class="sep"></div>
-  ${dockIcon(ORANGE, `<svg style="position:absolute;left:14px;top:12px" width="28" height="28" viewBox="0 0 22 22"><path d="${PATH}" fill="#fff"/></svg>`)}
+  ${dockIcon(ORANGE, `<svg style="position:absolute;left:15px;top:13px" width="30" height="30" viewBox="0 0 22 22"><path d="${PATH}" fill="#fff"/></svg>`)}
 </div>`);
+let mbApp = '';
+function menubar(app) {
+  if (mbApp === app) return; mbApp = app;
+  $('menubar').innerHTML = `<span class="apple"></span><b>${app}</b>${MENUS[app].map(m => `<span>${m}</span>`).join('')}
+    <div class="right">${handsGlyph}<span style="display:inline-block;width:27px;height:13px;border:1.5px solid rgba(255,255,255,.85);border-radius:4px;position:relative"><i style="position:absolute;left:1.5px;top:1.5px;bottom:1.5px;width:16px;background:#fff;border-radius:1.5px"></i></span>${svg(20, 20, '<circle cx="8.5" cy="8.5" r="6.5"/><line x1="13.5" y1="13.5" x2="18.5" y2="18.5"/>', 2)}<span>Wed 17 Dec&nbsp;&nbsp;7:52 PM</span></div>`;
+}
 
-// Window positions on the desktop: wrappers scale native-size windows down to their real size on this screen.
-const SAF = { x: 100, y: 60, k: 0.62, w: 1480, h: 880 };
-const CALW = { x: 1040, y: 70, k: 0.62, w: 520, h: 760 };
-const sw = (x, y) => ({ x: SAF.x + SAF.k * x, y: SAF.y + SAF.k * y });
-const cw = (x, y) => ({ x: CALW.x + CALW.k * x, y: CALW.y + CALW.k * y });
+// ----- Space 1: your Notes in front, Safari behind it (Claude works there)
+const SAF = { x: 420, y: 46, w: 1470, h: 944 };
 const SLOTS = ['6:30', '7:00', '7:30', '8:00', '8:30', '9:00'];
-const SL = i => ({ x: 836 + (i % 3) * 196, y: 470 + Math.floor(i / 3) * 90 });
-const RV = { x: 836, y: 750, w: 572 };
-const NT = { x: 836, y: 655, w: 572 };
-const HOURS = ['5 PM', '6 PM', '7 PM', '8 PM', '9 PM', '10 PM'], HY = i => 110 + i * 104;
-const DW = [
-  { id: 'd2', k: 'codex', x: 1380, y: 70, w: 440, h: 420, at: 8.3, card: 'Fixing the failing test' },
-  { id: 'd3', k: 'gemini', x: 230, y: 600, w: 420, h: 350, at: 8.5, card: 'Writing to Sam' },
-  { id: 'd4', k: 'cursor', x: 690, y: 592, w: 430, h: 340, at: 8.7, card: 'Renaming the Friday photos' },
-  { id: 'd5', k: 'antigravity', x: 1180, y: 560, w: 470, h: 350, at: 8.9, card: 'Updating the budget' },
-];
-const CODE = ['test("books 8:00 PM", async () => {', '  const r = await book("Lucia’s", "8:00")', '  expect(r.time).toBe("8:00 PM")', '})', '', 'function book(place, time) {', '  return reserve(place, parse(time))', '}'];
-const FILES = ['IMG_2041.jpg', 'IMG_2042.jpg', 'IMG_2043.jpg', 'IMG_2044.jpg', 'IMG_2045.jpg', 'IMG_2046.jpg', 'IMG_2047.jpg'];
-const MAIL = 'Booked Lucia’s for 8 on Friday. See you there!';
-const BUDGET = [['Rent', '$2,400'], ['Groceries', '$410'], ['Climbing', '$95']];
-const NR = i => 96 + i * 38;
-const LN = i => 52 + i * 26 + 13;
-W.insertAdjacentHTML('beforeend', `
- <div class="wrap" style="left:${CALW.x}px;top:${CALW.y}px;transform:scale(${CALW.k})"><div class="win cal" style="width:${CALW.w}px;height:${CALW.h}px">
-   <div class="tb"><div class="tl off"><i></i><i></i><i></i></div></div>
-   <div class="day"><div class="dh">Friday <span>19</span></div>
-   ${HOURS.map((h, i) => `<div class="hr" style="top:${HY(i) - 9}px">${h}</div><div class="hl" style="top:${HY(i)}px"></div>`).join('')}
-   <div class="ev" style="top:${HY(0) + 4}px;height:96px;background:#e9f0ff;color:#2a5bd7">Climbing<small>Mission Cliffs · 5:00 PM</small></div>
-   <div class="ev" id="calEvt" style="top:${HY(3) + 4}px;height:150px">Dinner with Sam<small>Lucia’s · 8:00 PM</small></div>
-   <div class="ev" style="top:${HY(5) + 4}px;height:60px;background:#f1f1f4;color:#555">Call Mum</div></div></div></div>
- <div class="wrap" style="left:${SAF.x}px;top:${SAF.y}px;transform:scale(${SAF.k})"><div class="win" id="wSaf" style="width:${SAF.w}px;height:${SAF.h}px">
-   <div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">lucias.com<b>/reserve</b></div></div>
-   <div class="luHero"><div class="nav">Mission St, San Francisco</div><div class="plate"></div><div class="sauce"><b style="left:50px;top:60px"></b><b style="left:120px;top:110px"></b><b style="left:70px;top:140px"></b><b style="left:140px;top:40px"></b><em style="left:95px;top:80px;transform:rotate(-30deg)"></em><em style="left:40px;top:110px;transform:rotate(40deg)"></em><em style="left:150px;top:150px;transform:rotate(10deg)"></em></div><div class="lg">Lucia’s</div></div>
-   <div class="bk"><h2>Reserve a table</h2>
-     <div class="field">Party<span>2 guests</span></div><div class="field">Date<span>Friday, Dec 19</span></div>
-     <div class="lbl">Times</div></div>
+const SL = i => ({ x: 780 + (i % 3) * 194, y: 380 + Math.floor(i / 3) * 66 });
+const NT = { x: 780, y: 524, w: 568 }, RV = { x: 780, y: 596, w: 568 };
+const fav = c => `<i style="background:${c}"></i>`;
+desks[0].innerHTML = chrome({ ...SAF, id: 'wSaf', z: 1,
+  tb: tbtn(100, IC.sidebar) + tbtn(160, IC.back) + tbtn(200, IC.fwd, 'opacity:.4') +
+      `<div class="addr" style="left:${SAF.w / 2 - 330}px;width:660px">${IC.lock}lucias.com</div>` + tbtn(SAF.w - 150, IC.share) + tbtn(SAF.w - 100, IC.plus) + tbtn(SAF.w - 52, IC.tabsI),
+  body: `<div class="tabs"><div>${fav('#6c8cf5')}Flights to Tokyo</div><div>${fav('#3ccf6e')}Weekend recipes</div><div class="on">${fav('#b63a1b')}Lucia’s · Reserve a table</div></div>
+   <div class="luHero"><div class="nav">Mission St, San Francisco</div><div class="plate"></div><div class="sauce"></div><div class="lg">Lucia’s</div></div>
+   <div class="bk"><h2 style="left:780px;top:150px">Reserve a table</h2>
+     <div class="fld" style="left:780px;top:214px;width:568px">Party<span>2 guests</span></div>
+     <div class="fld" style="left:780px;top:278px;width:568px">Date<span>Friday, 19 Dec</span></div>
+     <div class="lblT" style="left:780px;top:350px">Times</div></div>
    ${SLOTS.map((s, i) => `<div class="slot" style="left:${SL(i).x}px;top:${SL(i).y}px">${s}</div>`).join('')}
-   <div class="field" style="position:absolute;left:${NT.x}px;top:${NT.y}px;width:${NT.w}px;margin:0"><span class="ntx" style="color:#111"></span><span class="ntp">Notes</span></div>
-   <div id="wSafR" style="position:absolute;left:${RV.x}px;top:${RV.y}px;width:${RV.w}px;height:78px;border-radius:18px;background:#111;color:#fff;font-size:25px;font-weight:600;display:flex;align-items:center;justify-content:center">Reserve</div></div></div>
- ${DW.map(w => `<div class="wrap s1" id="${w.id}" style="left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px">` + ({
-  d2: `<div class="win code" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">book.test.ts</div></div>
-        <div style="position:absolute;left:0;right:0;top:52px">${CODE.map((c, i) => `<div class="ln" id="ln${i}" style="top:${i * 26}px"><i>${i + 1}</i>${c.replace(/</g, '&lt;')}</div>`).join('')}</div>
-        <div class="term" id="dTerm">✕ 1 failing · expected "8:00 PM"</div></div>`,
-  d3: `<div class="win mail" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="send" id="dSend">Send</div></div><div class="bodyM">
-        <div class="mh">To: <b>Sam</b></div><div class="mh">Subject: <b>Re: Friday?</b></div><div id="dMail" style="padding-top:14px"></div></div></div>`,
-  d4: `<div class="win" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">Friday photos</div></div>
-        <div style="position:absolute;left:0;right:0;top:40px">${FILES.map((f, i) => `<div class="row" id="fr${i}" style="top:${i * 40}px"><i></i><span>${f}</span></div>`).join('')}</div></div>`,
-  d5: `<div class="win num" style="width:100%;height:100%"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><div class="url">Budget.numbers</div></div>
-        <h3>December budget</h3>
-        <div class="nr hd" style="top:${NR(0)}px"><span>Item</span><span>Amount</span></div>
-        ${BUDGET.map(([a, b], i) => `<div class="nr" style="top:${NR(i + 1)}px"><span>${a}</span><span>${b}</span></div>`).join('')}
-        <div class="nr" id="nNew" style="top:${NR(4)}px"><span id="nItem"></span><span id="nAmt"></span></div>
-        <div class="nr tot" style="top:${NR(5)}px"><span>Total</span><span id="nTot">$2,905</span></div></div>`,
-}[w.id]) + `</div>`).join('')}`);
+   <div class="fld" style="left:${NT.x}px;top:${NT.y}px;width:${NT.w}px"><span class="ntx" style="color:#111"></span><span class="ntp">Notes</span></div>
+   <div id="wSafR" style="position:absolute;left:${RV.x}px;top:${RV.y}px;width:${RV.w}px;height:58px;border-radius:13px;background:#111;color:#fff;font-size:20px;font-weight:600;display:flex;align-items:center;justify-content:center">Reserve</div>` })
+ + chrome({ x: 40, y: 110, w: 960, h: 830, act: true, z: 2,
+  tb: tbtn(100, IC.sidebar) + tbtn(330, IC.list) + tbtn(380, IC.grid) + tbtn(460, IC.trash) + tbtn(510, IC.compose) + tbtn(870, IC.search),
+  body: `<div class="nlist" style="position:absolute;left:0;top:69px;width:310px;bottom:0;border-right:1px solid #e5e5e8;padding-top:10px;background:#fff">
+     <div style="font-size:14px;font-weight:700;color:#8e8e93;margin:6px 24px 8px">Today</div>
+     <div class="row sel"><b>Q1 plan</b><small>7:51 PM&nbsp;&nbsp;Ship the onboarding…</small></div>
+     <div style="font-size:14px;font-weight:700;color:#8e8e93;margin:16px 24px 8px">Previous 7 Days</div>
+     <div class="row"><b>Groceries</b><small>Mon&nbsp;&nbsp;Oat milk, limes…</small></div>
+     <div class="row"><b>Tokyo trip</b><small>Sun&nbsp;&nbsp;Shinjuku hotel options</small></div>
+     <div class="row"><b>Book club</b><small>Sat&nbsp;&nbsp;Next pick: Klara and…</small></div></div>
+   <div style="position:absolute;left:310px;right:0;top:69px;bottom:0;padding:40px 54px;color:#1d1d1f">
+     <div style="text-align:center;font-size:14px;color:#8e8e93;margin-bottom:26px">17 December 2025 at 7:51 PM</div>
+     <div style="font-size:32px;font-weight:700;letter-spacing:-0.01em;margin-bottom:18px">Q1 plan</div>
+     <div id="uNote" style="font-size:19px;line-height:1.75;white-space:pre-wrap"></div></div>` });
+const U_LINES = '•  Ship the onboarding rewrite\n•  Hire a second designer\n•  Pricing page review with Sam\n•  ';
+const uType = t => { const a = typed(U_LINES.slice(0, 63), t, 1.55, 26), b = t > 5.25 ? typed(U_LINES.slice(63), t, 5.25, 24) : ''; return a + b; };
+desks[0].insertAdjacentHTML('beforeend', `<div class="upt" id="uPtr">${blackPointer}</div>`);
 
-// ---- agents (desktop coordinates)
-const AS = 1.6;
-const slotD = i => sw(SL(i).x + 90, SL(i).y + 35);
-const RESV = sw(RV.x + 120, RV.y + 39);
-const NOTE = sw(NT.x + 60, NT.y + 35);
+// ----- Space 2: Calendar
+const CW = { x: 90, y: 46, w: 1740, h: 944 };
+const CH = i => 210 + i * 88;   // 3 PM …
+const CHOURS = ['3 PM', '4 PM', '5 PM', '6 PM', '7 PM', '8 PM', '9 PM', '10 PM'];
+desks[1].innerHTML = chrome({ ...CW, z: 1,
+  tb: tbtn(100, IC.sidebar) + tbtn(150, IC.plus) + `<div style="position:absolute;left:${CW.w / 2 - 170}px;top:14px"><div class="seg"><span class="on">Day</span><span>Week</span><span>Month</span><span>Year</span></div></div>` +
+      `<div style="position:absolute;right:150px;top:16px;display:flex;align-items:center;gap:18px;color:#6e6e73">${IC.back}<span style="font-size:15px;font-weight:500;color:#1d1d1f;padding:5px 12px;border-radius:7px;background:#e3e3e6">Today</span>${IC.fwd}</div>` + tbtn(CW.w - 60, IC.search),
+  body: `<div style="position:absolute;left:44px;top:96px;font-size:38px;font-weight:700;letter-spacing:-0.02em;color:#1d1d1f">19 December 2025</div>
+   <div style="position:absolute;left:44px;top:146px;font-size:22px;color:#8e8e93;font-weight:500">Friday</div>
+   ${CHOURS.map((h, i) => `<div class="cH" style="left:40px;top:${CH(i) - 9}px">${h}</div><div class="cL" style="left:120px;right:40px;top:${CH(i)}px"></div>`).join('')}
+   <div class="cE" style="left:134px;width:760px;top:${CH(2) + 3}px;height:${88 * 1.5 - 6}px;background:#e6efff;color:#1f4fbf;border-color:#2f7cf6">Climbing<small>Mission Cliffs</small></div>
+   <div class="cE" id="calEvt" style="left:134px;width:760px;top:${CH(5) + 3}px;height:${88 * 1.5 - 6}px;background:#fde7da;color:#a8461a;border-color:${ORANGE};transform-origin:50% 0">Dinner with Sam<small>Lucia’s · Window table</small></div>
+   <div class="cE" style="left:134px;width:760px;top:${CH(7) + 3}px;height:${88 * 0.5 - 4}px;background:#f1f1f4;color:#555;border-color:#aaa;padding-top:4px">Call Mum</div>` });
+
+// ----- Space 3: code editor (Codex)
+const KW = { x: 90, y: 46, w: 1740, h: 944 };
+const CODE = ['import { book } from "./book"', '', 'test("books 8:00 PM", async () => {', '  const r = await book("Lucia’s", "8:00")', '  expect(r.time).toBe("8:00 PM")', '})', '', 'test("keeps the note", async () => {', '  const r = await book("Lucia’s", "8:00", "Window table")', '  expect(r.note).toBe("Window table")', '})'];
+desks[2].innerHTML = chrome({ ...KW, dark: true, z: 1,
+  tb: `<div style="position:absolute;left:0;right:0;text-align:center;font-size:15px;color:#9a9aa0">book.test.ts — lucias-bookings</div>`,
+  body: `<div style="position:absolute;left:0;top:69px;bottom:0;width:58px;background:#2c2c2e;display:flex;flex-direction:column;align-items:center;gap:26px;padding-top:20px;color:#8a8a90">${IC.filesI}${IC.searchI}${IC.branch}</div>
+   <div class="ft" style="position:absolute;left:58px;top:69px;bottom:0;width:300px;background:#252526;padding-top:10px">
+     <div style="font-size:13px;font-weight:700;color:#9a9aa0">LUCIAS-BOOKINGS</div>
+     <div>${IC.chevD}src</div><div style="padding-left:46px">book.ts</div><div class="sel" style="padding-left:46px">book.test.ts</div><div style="padding-left:46px">parse.ts</div>
+     <div>package.json</div><div>README.md</div><div>tsconfig.json</div></div>
+   <div style="position:absolute;left:358px;right:0;top:69px;height:44px;background:#252526;display:flex"><div style="background:#1e1e1e;color:#fff;font-size:15px;padding:0 22px;display:flex;align-items:center;border-top:2px solid #2f7cf6">book.test.ts</div><div style="color:#8a8a90;font-size:15px;padding:0 22px;display:flex;align-items:center">parse.ts</div></div>
+   <div style="position:absolute;left:358px;right:0;top:128px">${CODE.map((c, i) => `<div class="ln" id="ln${i}" style="top:${i * 28}px"><i>${i + 1}</i>${c.replace(/</g, '&lt;')}</div>`).join('')}</div>
+   <div style="position:absolute;left:358px;right:0;bottom:0;height:230px;background:#1e1e1e;border-top:1px solid #3a3a3c;padding:12px 24px;font-family:SF Mono,Menlo,monospace;font-size:16px;line-height:1.7;color:#c5c5c5">
+     <div style="font-family:-apple-system;font-size:13px;font-weight:700;color:#9a9aa0;margin-bottom:6px">TERMINAL</div>
+     <div>$ npm test</div><div id="kTerm" style="color:#e8433b">✕ 1 failing · books 8:00 PM: expected "8:00 PM", got "8:00 AM"</div><div id="kTerm2" style="color:#8a8a90"></div></div>` });
+const LNY = i => KW.y + 128 + i * 28 + 14;
+
+// ----- Space 4: Mail with a compose window (Gemini)
+const MW = { x: 90, y: 46, w: 1740, h: 944 }, CMP = { x: 760, y: 170, w: 920, h: 640 };
+desks[3].innerHTML = chrome({ ...MW, z: 1,
+  tb: tbtn(100, IC.sidebar) + `<div style="position:absolute;left:300px;top:14px;line-height:1.15"><div style="font-size:17px;font-weight:700;color:#1d1d1f">Inbox</div><div style="font-size:13px;color:#8e8e93">3 unread</div></div>` +
+      tbtn(560, IC.compose) + tbtn(980, IC.archive) + tbtn(1030, IC.trash) + tbtn(1090, IC.reply) + tbtn(MW.w - 60, IC.search),
+  body: `<div class="side" style="width:250px">
+     <h6>Favourites</h6><div class="it sel">${svg(20, 18, '<path d="M1.5 9l3-7h11l3 7v7h-17z"/><path d="M1.5 9h5l1 2h5l1-2h5"/>')}Inbox<span style="margin-left:auto;color:#8e8e93;font-size:15px">3</span></div>
+     <div class="it">${IC.send}Sent</div><div class="it">${IC.doc}Drafts</div><div class="it">${svg(18, 20, '<line x1="3" y1="2" x2="3" y2="19"/><path d="M3 3h12l-3 4 3 4H3"/>')}Flagged</div></div>
+   <div style="position:absolute;left:250px;top:69px;bottom:0;width:480px;border-right:1px solid #e5e5e8;padding-top:8px;background:#fff">
+     <div class="mrow sel"><b>Sam Lee<em>7:40 PM</em></b><div>Re: Friday?</div>Still on for dinner? Somewhere near the Mission…</div>
+     <div class="mrow"><b>Jordan Park<em>6:12 PM</em></b><div>Design review notes</div>Left comments on the onboarding flow…</div>
+     <div class="mrow"><b>Dr Patel’s Office<em>Yesterday</em></b><div>Appointment reminder</div>Your check-up is on Tuesday at 9:30…</div>
+     <div class="mrow"><b>Tokyo Air<em>Monday</em></b><div>Your itinerary</div>SFO → HND, 14 February…</div></div>
+   <div style="position:absolute;left:730px;right:0;top:69px;bottom:0;padding:34px 44px;color:#1d1d1f;background:#fff">
+     <div style="font-size:26px;font-weight:700">Re: Friday?</div><div style="font-size:16px;color:#8e8e93;margin:6px 0 24px">Sam Lee · 7:40 PM</div>
+     <div style="font-size:18px;line-height:1.6">Still on for dinner? Somewhere near the Mission would be easiest for me. Book wherever you like.</div></div>` })
+ + chrome({ ...CMP, z: 3,
+  tb: tbtn(110, IC.send) + `<div style="position:absolute;left:0;right:0;text-align:center;font-size:17px;font-weight:700;color:#1d1d1f;pointer-events:none">Re: Friday?</div>`,
+  body: `<div style="position:absolute;left:0;right:0;top:69px;bottom:0;background:#fff">
+     <div class="mh2">To: <b style="background:#e6efff;color:#1f4fbf;padding:2px 10px;border-radius:7px">Sam Lee</b></div>
+     <div class="mh2">Subject: <b>Re: Friday?</b></div>
+     <div id="gMail" style="padding:24px 26px;font-size:19px;line-height:1.6;color:#1d1d1f"></div></div>` });
+
+// ----- Space 5: Finder (Cursor)
+const FW = { x: 160, y: 80, w: 1600, h: 880 };
+const FILES = ['IMG_2041.jpg', 'IMG_2042.jpg', 'IMG_2043.jpg', 'IMG_2044.jpg', 'IMG_2045.jpg', 'IMG_2046.jpg', 'IMG_2047.jpg', 'IMG_2048.jpg'];
+const FR = i => 69 + 40 + i * 38;
+desks[4].innerHTML = chrome({ ...FW, z: 1,
+  tb: tbtn(290, IC.back) + tbtn(330, IC.fwd, 'opacity:.4') + `<div style="position:absolute;left:370px;font-size:19px;font-weight:700;color:#1d1d1f">Friday photos</div>` +
+      tbtn(FW.w - 330, IC.list) + tbtn(FW.w - 280, IC.grid) + tbtn(FW.w - 210, IC.share) + tbtn(FW.w - 60, IC.search),
+  body: `<div class="side" style="width:260px"><h6>Favourites</h6>
+     <div class="it">${IC.airdrop}AirDrop</div><div class="it">${IC.clock}Recents</div><div class="it">${IC.apps}Applications</div><div class="it">${IC.desktop}Desktop</div>
+     <div class="it sel">${IC.doc}Documents</div><div class="it">${IC.down}Downloads</div><h6>Locations</h6><div class="it">${IC.disk}Macintosh HD</div></div>
+   <div style="position:absolute;left:260px;right:0;top:69px;bottom:0;background:#fff">
+     <div class="frow" style="top:0;height:40px;background:#fff !important;border-bottom:1px solid #e5e5e8;font-size:14px;color:#6e6e73;font-weight:600"><span class="nm">Name</span><span class="dt">Date Modified</span><span class="sz">Size</span><span class="kd">Kind</span></div>
+     ${FILES.map((f, i) => `<div class="frow" id="fr${i}" style="top:${40 + i * 38}px"><i></i><span class="nm">${f}</span><span class="dt">Today at 7:${30 + i} PM</span><span class="sz">${(2.1 + i * 0.3).toFixed(1)} MB</span><span class="kd">JPEG image</span></div>`).join('')}</div>` });
+
+// ----- Space 6: Numbers (Antigravity)
+const NW = { x: 90, y: 46, w: 1740, h: 944 };
+const NB = ['View', 'Zoom', 'Add Category', 'Pivot Table', 'Insert', 'Table', 'Chart', 'Text', 'Shape', 'Media', 'Comment'];
+const NX = { x: 180, y: 300 }, NCW = [420, 220], NRH = 42;
+const BUD = [['Item', 'Amount'], ['Rent', '$2,400'], ['Groceries', '$410'], ['Climbing', '$95'], ['', ''], ['Total', '$2,905']];
+desks[5].innerHTML = chrome({ ...NW, z: 1,
+  tb: NB.map((b, i) => `<div class="nbtn" style="left:${120 + i * 78}px"><div></div>${b}</div>`).join('') + `<div class="nbtn" style="left:${NW.w - 160}px"><div></div>Format</div><div class="nbtn" style="left:${NW.w - 86}px"><div></div>Organise</div>`,
+  body: `<div style="position:absolute;left:0;right:0;top:69px;height:44px;background:#f1f1f4;border-bottom:1px solid #dcdcde;display:flex;align-items:center;padding-left:20px;gap:14px;font-size:16px;color:#6e6e73">
+       ${IC.plus}<div style="background:#fff;color:#1d1d1f;font-weight:600;padding:8px 22px;border-radius:8px 8px 0 0;margin-top:8px">December budget</div><div>Trips</div></div>
+     <div style="position:absolute;left:0;right:0;top:113px;bottom:0;background:#fff">
+     <div style="position:absolute;left:${NX.x}px;top:${NX.y - 69 - 44 - 80}px;font-size:34px;font-weight:700;color:#1d1d1f">December budget</div></div>
+     ${BUD.map((r, i) => r.map((c, j) => `<div class="ncell ${i === 0 ? 'h' : ''} ${j === 1 ? 'r' : ''}" ${i === 4 ? `id="nc${j}"` : ''} ${i === 5 && j === 1 ? 'id="nTot"' : ''}
+        style="left:${NX.x + (j ? NCW[0] : 0)}px;top:${NX.y + i * NRH}px;width:${NCW[j]}px;${j === 0 ? 'border-left:1px solid #d6d6da;' : ''}${i === 0 ? 'border-top:1px solid #d6d6da;' : ''}${i === 5 ? 'font-weight:700;' : ''}">${c}</div>`).join('')).join('')}` });
+
+// ---- agents
+const AS = 1.5;
+const sw = (x, y) => ({ x: SAF.x + x, y: SAF.y + y });
+const slotD = i => sw(SL(i).x + 90, SL(i).y + 26);
+const RESV = sw(RV.x + 110, RV.y + 29);
+const NOTE = sw(NT.x + 50, NT.y + 26);
 const NOTE_TXT = 'Window table, please', NOTE_AT = 2.62, NOTE_CPS = 10.6;
-const EVT = cw(300, 54 + HY(3) + 60);
-const claude = agent(W, 'claude', AS, 'Booking Lucia’s');
+const claude = agent(desks[0], 'claude', AS, 'Booking Lucia’s');
 const cCard = claude.querySelector('.acard');
-const cRings = [0, 1, 2, 3, 4].map(() => ring(W, AG.claude.c));
-const FZ = 4.6;   // you let go after "8.": Hands routes your words to the agent and its pointer stops
-const C0 = { Z: 1.57, x: 559, y: 344 };   // the B framing: Safari filling the frame, the menu bar at the top
-const tr1 = track({ x: C0.x + 800 / C0.Z, y: C0.y + 600 / C0.Z }, [{ at: 1.62, ...slotD(1), dur: 0.36 }, { at: 2.15, ...NOTE, dur: 0.3 }, { at: 4.56, ...RESV, dur: 0.6 }]);
+const cRings = [0, 1, 2, 3].map(() => ring(desks[0], AG.claude.c));
+const FZ = 4.6;
+const tr1 = track({ x: 1700, y: 900 }, [{ at: 1.62, ...slotD(1), dur: 0.36 }, { at: 2.15, ...NOTE, dur: 0.3 }, { at: 4.56, ...RESV, dur: 0.6 }]);
 const FROZEN = tr1(FZ);
-const tr2 = track(FROZEN, [{ at: 5.1, ...slotD(3), dur: 0.36 }, { at: 5.62, ...RESV, dur: 0.3 }, { at: 7.12, ...EVT, dur: 0.34 }]);
+const tr2 = track(FROZEN, [{ at: 5.1, ...slotD(3), dur: 0.36 }, { at: 5.62, ...RESV, dur: 0.3 }]);
 const cPos = t => t < FZ ? tr1(t) : t < 5.1 ? { ...FROZEN, lean: 0 } : tr2(t);
-const CLICKS = [{ ...slotD(1), at: 2.0 }, { ...NOTE, at: 2.5 }, { ...slotD(3), at: 5.5 }, { ...RESV, at: 6.5 }, { ...EVT, at: 7.5 }];
+const CLICKS = [{ ...slotD(1), at: 2.0 }, { ...NOTE, at: 2.5 }, { ...slotD(3), at: 5.5 }, { ...RESV, at: 6.5 }];
 const B_WORDS = ['no,', 'make', 'it', '8.'];
 const B_TIMES = [3.0, 3.5, 4.0, 4.5];
+// Claude on the Calendar Space
+const EVT = { x: CW.x + 500, y: CW.y + CH(5) + 60 };
+const claude2 = agent(desks[1], 'claude', AS, 'Adding it to Calendar'); const c2Card = claude2.querySelector('.acard'); const c2Ring = ring(desks[1], AG.claude.c);
+const tc2 = track({ x: 1300, y: 640 }, [{ at: 7.18, ...EVT, dur: 0.3 }, { at: 10.9, x: EVT.x + 120, y: EVT.y - 60, dur: 0.5 }]);
+// the other four, each on its own Space
+const OTH = [
+  { d: 2, k: 'codex', card: 'Fixing the failing test', tr: track({ x: 1100, y: 700 }, [{ at: 7.6, x: 900, y: LNY(4), dur: 0.35 }, { at: 8.4, x: 760, y: LNY(9), dur: 0.4 }, { at: 10.8, x: 900, y: LNY(4), dur: 0.5 }]), clicks: [7.98] },
+  { d: 3, k: 'gemini', card: 'Writing to Sam', tr: track({ x: 1400, y: 520 }, [{ at: 7.7, x: 1260, y: 470, dur: 0.38 }, { at: 9.9, x: 880, y: 197, dur: 0.4 }, { at: 11.0, x: 1000, y: 300, dur: 0.4 }]), clicks: [8.1] },
+  { d: 4, k: 'cursor', card: 'Renaming the Friday photos', tr: null, clicks: [] },
+  { d: 5, k: 'antigravity', card: 'Updating the budget', tr: track({ x: 1000, y: 700 }, [{ at: 8.9, x: NW.x + NX.x + 120, y: NW.y + NX.y + 4 * NRH + 21, dur: 0.38 }, { at: 9.75, x: NW.x + NX.x + NCW[0] + 150, y: NW.y + NX.y + 4 * NRH + 21, dur: 0.2 }, { at: 11.0, x: 1300, y: 760, dur: 0.5 }]), clicks: [9.3, 9.97] },
+];
+const REN = i => 8.45 + i * 0.13;   // Cursor renames a photo every 0.13 s
+OTH[2].tr = track({ x: 1200, y: 600 }, [{ at: 8.0, x: FW.x + 600, y: FW.y + FR(0) + 19, dur: 0.38 }, ...FILES.slice(1).map((_, i) => ({ at: REN(i + 1) - 0.08, x: FW.x + 600, y: FW.y + FR(i + 1) + 19, dur: 0.07 }))]);
+OTH[2].clicks = FILES.map((_, i) => REN(i));
+OTH.forEach(o => { o.ag = agent(desks[o.d], o.k, AS, o.card); o.card$ = o.ag.querySelector('.acard'); o.rg = ring(desks[o.d], AG[o.k].c); });
 
-DW.forEach(w => { w.ag = agent(W, w.k, AS, w.card); w.card$ = w.ag.querySelector('.acard'); w.rg = ring(W, AG[w.k].c); });
-const SEND = { x: w => w.w - 12 - 30, y: 20 };
-const CUR = i => 9.1 + i * 0.28;
-// paths in each window's own coordinates; each pointer starts inside its window
-DW[0].tr = track({ x: 200, y: 330 }, [{ at: 8.3, x: 140, y: LN(2), dur: 0.35 }, { at: 9.0, x: 190, y: LN(6), dur: 0.3 }, { at: 9.4, x: 140, y: LN(2), dur: 0.3 }, { at: 10.3, x: 110, y: 395, dur: 0.4 }]);
-DW[1].tr = track({ x: 300, y: 290 }, [{ at: 8.5, x: 130, y: 200, dur: 0.38 }, { at: 10.55, x: 420 - 12 - 30, y: 20, dur: 0.3 }]);
-DW[2].tr = track({ x: 330, y: 300 }, [{ at: 8.7, x: 230, y: 40 + 20, dur: 0.38 }, ...FILES.slice(1).map((_, i) => ({ at: CUR(i + 1) - 0.15, x: 230, y: 40 + (i + 1) * 40 + 20, dur: 0.13 }))]);
-DW[3].tr = track({ x: 330, y: 300 }, [{ at: 8.9, x: 90, y: NR(4) + 19, dur: 0.38 }, { at: 10.1, x: 380, y: NR(4) + 19, dur: 0.2 }]);
-DW[0].clicks = [8.7, 9.75]; DW[1].clicks = [8.9, 10.85]; DW[2].clicks = FILES.map((_, i) => CUR(i)); DW[3].clicks = [9.3, 10.3];
-
-$('M').insertAdjacentHTML('beforeend', `<div id="dHead"><div class="head">Any agent.</div><div class="sub">Claude Code, Codex, Gemini, Cursor, Antigravity. Each with its own pointer.</div></div>
-  <div class="esc" id="esc1">esc</div><div class="esc" id="esc2">esc</div><div id="eBubble" class="dglass"><div style="font-size:18px;font-weight:600;color:rgba(255,255,255,.55);margin-bottom:2px">Hands</div>Stopped all 5 agents.</div>`);
-const ESC = [11.0, 11.5], STOP = 11.55;
-gsap.set(['#dHead > div', '#eBubble'], { opacity: 0 });
-rise('#dHead > div', 10.0, { y: 18, dur: 0.45, stagger: 0.18 });
-tl.to('#dHead', { opacity: 0, duration: 0.18, ease: 'power2.in' }, 10.82);
-rise('#eBubble', 11.62, { y: 12, dur: 0.3 });
-
-// The camera: a locked close framing on Safari, one slow pan to Calendar, then the pull-back to the whole Mac.
+// Spaces: one swipe per desktop
+const SW = [[7.0, 1], [7.8, 2], [8.35, 3], [8.9, 4], [9.45, 5]];
+const spacePos = t => SW.reduce((p, [at, to]) => t < at ? p : lerp(p, to, eo((t - at) / 0.34)), 0);
+// camera on Space 1: full screen, a push in on the booking, then back out before the swipe
+const C1 = { Z: 1.3, x: 1182, y: 415 };
 function camera(t) {
-  const pan = 0.5 - 0.5 * Math.cos(Math.PI * clamp((t - 6.98) / 0.74));
-  const back = eic((t - 7.78) / 0.47);
-  const Z = lerp(C0.Z, 1, back);
-  const x = lerp(lerp(C0.x, 1201, pan), 960, back), y = lerp(C0.y, 540, back);
-  return { Z, x, y, back };
+  const k = eic((t - 2.0) / 0.55) * (1 - eic((t - 6.62) / 0.36));
+  return { Z: lerp(1, C1.Z, k), x: lerp(960, C1.x, k), y: lerp(540, C1.y, k) };
 }
 const toScreen = (cam, p) => ({ x: (p.x - cam.x) * cam.Z + 960, y: (p.y - cam.y) * cam.Z + 540 });
+
+// ============ the "Any agent." beat ============
+$('T').innerHTML = `<div id="tHead"><div class="head">Any agent.</div><div class="sub">Claude Code, Codex, Gemini, Cursor, Antigravity. Each with its own pointer, on any desktop.</div></div>`;
+gsap.set('#tHead > div', { opacity: 0 });
+rise('#tHead > div', 10.02, { y: 18, dur: 0.4, stagger: 0.14 });
+
+// ============ Mission Control: every Space, every agent; esc, esc ============
+const TW = 270, TK = TW / 1920, TGAP = 18, TX = i => 960 - (6 * TW + 5 * TGAP) / 2 + i * (TW + TGAP), TY = 64;
+$('mc').insertAdjacentHTML('beforeend', [0, 1, 2, 3, 4, 5].map(i => `<div class="thumbLab" style="left:${TX(i)}px;top:${TY + 164}px">Desktop ${i + 1}</div>`).join('') +
+  `<div class="thumbBox" style="left:${TX(0) - 4}px;top:${TY - 4}px;width:${TW + 8}px;height:${152 + 8}px;border:3px solid rgba(255,255,255,.9);box-shadow:none"></div>`);
+$('C').insertAdjacentHTML('beforeend', `<div class="esc" id="esc1">esc</div><div class="esc" id="esc2">esc</div><div id="eBubble" class="dglass"><div style="font-size:18px;font-weight:600;color:rgba(255,255,255,.55);margin-bottom:2px">Hands</div>Stopped all 5 agents.</div>`);
+const ESC = [11.0, 11.5], STOP = 11.55;
+gsap.set('#eBubble', { opacity: 0 });
+rise('#eBubble', 11.62, { y: 12, dur: 0.3 });
+const BIG = { k: 0.56, x: 960, y: 640 };
+let mcBuilt = false, mcClone = null;
 
 // ============ J: lockup ============
 const J = $('Jcam');
@@ -404,13 +556,68 @@ rise('#kSub', 12.85, { y: 12, dur: 0.5 });
 rise('#kUrl', 13.2, { y: 10, dur: 0.5 });
 tl.set({}, {}, 15.5);
 
-let lastCam = camera(1.5);
+// ---------- per-frame state of every Space (runs whenever the Mac is on screen)
+function updateSpaces(t, tc, inMC) {
+  // Space 1: you, typing in Notes; Claude in Safari behind it
+  $('uNote').textContent = uType(t) + (Math.floor(t * 2.2) % 2 ? '|' : '');
+  const up = { x: 760 + 14 * Math.sin(t * 0.9), y: 640 + 8 * Math.sin(t * 1.3) };
+  $('uPtr').style.transform = `translate(${up.x.toFixed(1)}px, ${up.y.toFixed(1)}px) scale(1.25)`;
+  const p = cPos(t), pc = cPos(tc);
+  place(claude, p, pc);
+  claude.style.opacity = clamp((t - 1.62) / 0.05) * (t < 7.0 ? 1 : 0);
+  const card = t < 1.75 ? 'Booking Lucia’s' : t < 2.2 ? 'Picking 7:00' : t < FZ ? 'Adding a note' : t < 4.82 ? 'no, make it 8.' : t < 5.9 ? 'Switching to 8:00'
+    : t < 6.5 ? 'Reserve 8:00 for 2 on Friday?' : t < 6.58 ? 'Reserving' : 'Reserved. Adding it to Calendar';
+  cCard.textContent = card; cCard.classList.toggle('turn', card.endsWith('?'));
+  cCard.style.opacity = clamp((t - 1.7) / 0.1);
+  const nt = Math.min(NOTE_TXT.length, Math.max(0, Math.floor((t - NOTE_AT) * NOTE_CPS)));
+  $('wSaf').querySelector('.ntx').textContent = NOTE_TXT.slice(0, nt) + (t > NOTE_AT && nt < NOTE_TXT.length && Math.floor(t * 5) % 2 ? '|' : '');
+  $('wSaf').querySelector('.ntp').style.opacity = nt ? 0 : 1;
+  CLICKS.forEach((c, i) => ringAt(cRings[i], c.x, c.y, c.at, t));
+  const sel = t < 2.02 ? -1 : t < 5.52 ? 1 : 3;
+  $('wSaf').querySelectorAll('.slot').forEach((el, i) => el.classList.toggle('on', i === sel));
+  const r = $('wSafR'), booked = t >= 6.53;
+  r.textContent = booked ? 'Reserved · 8:00 PM  ✓' : 'Reserve'; r.style.background = booked ? '#1f8a4c' : '#111';
+  r.style.transform = `scale(${t >= 6.5 && t < 6.58 ? 0.98 : 1})`;
+  // Space 2: Calendar
+  const stop = eo((t - STOP) / 0.2), stopC = eo((tc - STOP) / 0.2);
+  const q2 = tc2(t), q2c = tc2(tc);
+  place(claude2, { ...q2, y: q2.y + 20 * stop }, { ...q2c, y: q2c.y + 20 * stopC });
+  claude2.style.opacity = clamp((t - 7.05) / 0.06) * (1 - stop);
+  c2Card.textContent = t < 7.55 ? 'Adding it to Calendar' : 'Done. Dinner at 8.';
+  ringAt(c2Ring, EVT.x, EVT.y, 7.5, t);
+  const ev = eo((t - 7.5) / 0.22); $('calEvt').style.opacity = ev; $('calEvt').style.transform = `scaleY(${lerp(0.9, 1, ev).toFixed(3)})`;
+  // Spaces 3–6
+  OTH.forEach((o, i) => {
+    const q = o.tr(t), qc = o.tr(tc);
+    place(o.ag, { ...q, y: q.y + 20 * stop }, { ...qc, y: qc.y + 20 * stopC });
+    o.ag.style.opacity = 1 - stop;
+    o.card$.textContent = i === 0 && t > 8.12 ? 'Tests pass' : o.card;
+    const lc = o.clicks.filter(c => c <= t).pop();
+    if (lc !== undefined) { const p2 = o.tr(lc); ringAt(o.rg, p2.x, p2.y, lc, t); } else o.rg.style.opacity = 0;
+    o.card$.style.display = inMC ? 'none' : '';
+  });
+  claude.querySelector('.acard').style.display = inMC ? 'none' : ''; c2Card.style.display = inMC ? 'none' : '';
+  $('ln3').className = 'ln ' + (t < 7.98 ? 'bad' : t >= 8.08 ? 'good' : 'bad');
+  $('kTerm').textContent = t < 8.1 ? '✕ 1 failing · books 8:00 PM: expected "8:00 PM", got "8:00 AM"' : '✓ 12 passing';
+  $('kTerm').style.color = t < 8.1 ? '#e8433b' : '#3fd46b';
+  $('gMail').textContent = typed('Booked Lucia’s for 8 on Friday, window table. See you there!', t, 7.65, 24) + (t > 7.65 && t < 10.3 && Math.floor(t * 4) % 2 ? '|' : '');
+  FILES.forEach((f, i) => {
+    const at = REN(i), row = $(`fr${i}`);
+    row.querySelector('.nm').textContent = t >= at + 0.04 ? `friday-dinner-0${i + 1}.jpg` : f;
+    row.classList.toggle('sel', t >= at && t < at + 0.13);
+  });
+  $('nc0').textContent = typed('Lucia’s (Fri)', t, 9.33, 30);
+  $('nc1').textContent = typed('$120', t, 10.0, 30);
+  $('nc0').classList.toggle('cur', t >= 9.3 && t < 9.95); $('nc1').classList.toggle('cur', t >= 9.97 && t < 10.3);
+  $('nTot').textContent = t >= 10.2 ? '$3,025' : '$2,905';
+}
+
 function render(t) {
   t = Math.max(0, t);
   tl.seek(t, false);
   for (const [id, [a, b]] of Object.entries(SCENES)) $(id).style.visibility = t >= a && t < b ? 'visible' : 'hidden';
+  const tc = frameT(t);
 
-  // A: ⌘ then ⌥ go down and stay held; the ask fills the pill
   if (t < 1.85) {
     $('A').style.opacity = 1 - eo((t - 1.3) / 0.2);
     [['kc1', 815, 0], ['kc2', 1105, 0.07]].forEach(([id, cx, at]) => {
@@ -423,70 +630,19 @@ function render(t) {
     chip.style.transform = `translateY(${((1 - cu) * 10).toFixed(1)}px)`;
   }
 
-  if (t >= 1.5 && t < 12.05) {
-    const cam = camera(frameT(t)); lastCam = cam;   // the camera is sampled once per frame: pans stay sharp, only pointers get motion blur
+  const inMC = t >= 10.7;
+  [claude2, ...OTH.map(o => o.ag)].forEach(a => { a.dataset.s = inMC ? (1.1 / TK).toFixed(2) : AS; });
+  if ((t >= 1.5 && t < 10.0) || (inMC && t < 12.05)) updateSpaces(t, tc, inMC);
+
+  if (t >= 1.5 && t < 10.0) {
+    if (!desks[0].parentNode || desks[0].parentNode.id !== 'cam') desks.forEach(d => CAM.insertBefore(d, $('menubar')));
+    const cam = camera(tc);
     $('M').style.opacity = eo((t - 1.5) / 0.25);
-    W.style.transform = `translate(${(960 - cam.x * cam.Z).toFixed(2)}px, ${(540 - cam.y * cam.Z).toFixed(2)}px) scale(${cam.Z.toFixed(4)})`;
-
-    // Claude on Lucia's and Calendar
-    const p = cPos(t), tc = frameT(t), pc = cPos(tc);
-    const cStop = eo((t - STOP) / 0.2), cStopC = eo((tc - STOP) / 0.2);
-    place(claude, { ...p, y: p.y + 20 * cStop }, { ...pc, y: pc.y + 20 * cStopC });
-    claude.style.opacity = clamp((t - 1.62) / 0.05) * (1 - cStop);
-    const card = t < 1.75 ? 'Booking Lucia’s' : t < 2.2 ? 'Picking 7:00' : t < FZ ? 'Adding a note' : t < 4.82 ? 'no, make it 8.' : t < 5.9 ? 'Switching to 8:00'
-      : t < 6.5 ? 'Reserve 8:00 for 2 on Friday?' : t < 6.58 ? 'Reserving' : t < 7.1 ? 'Reserved for 8:00' : t < 7.55 ? 'Adding it to Calendar' : 'Done. Dinner at 8.';
-    cCard.textContent = card; cCard.classList.toggle('turn', card.endsWith('?'));
-    cCard.style.opacity = clamp((t - 1.7) / 0.1);
-    const nt = Math.min(NOTE_TXT.length, Math.max(0, Math.floor((t - NOTE_AT) * NOTE_CPS)));
-    $('wSaf').querySelector('.ntx').textContent = NOTE_TXT.slice(0, nt) + (t > NOTE_AT && nt < NOTE_TXT.length && Math.floor(t * 5) % 2 ? '|' : '');
-    $('wSaf').querySelector('.ntp').style.opacity = nt ? 0 : 1;
-    CLICKS.forEach((c, i) => ringAt(cRings[i], c.x, c.y, c.at, t));
-    const sel = t < 2.02 ? -1 : t < 5.52 ? 1 : 3;
-    $('wSaf').querySelectorAll('.slot').forEach((el, i) => el.classList.toggle('on', i === sel));
-    const r = $('wSafR'), booked = t >= 6.53;
-    r.textContent = booked ? 'Reserved · 8:00 PM  ✓' : 'Reserve'; r.style.background = booked ? '#1f8a4c' : '#111';
-    r.style.transform = `scale(${t >= 6.5 && t < 6.58 ? 0.98 : 1})`;
-    const ev = eo((t - 7.5) / 0.25); $('calEvt').style.opacity = ev; $('calEvt').style.transform = `scaleY(${lerp(0.9, 1, ev).toFixed(3)})`;
-
-    // the other four agents, each on its own beat
-    DW.forEach((w, i) => {
-      const q = w.tr(t), qc = w.tr(tc);
-      const stop = eo((t - STOP) / 0.2), sc = eo((tc - STOP) / 0.2);
-      place(w.ag, { x: w.x + q.x, y: w.y + q.y + 20 * stop, lean: q.lean }, { x: w.x + qc.x, y: w.y + qc.y + 20 * sc, lean: qc.lean });
-      w.ag.style.opacity = clamp((t - w.at) / 0.08) * (1 - stop);
-      w.card$.textContent = i === 0 && t > 9.85 ? 'Tests pass' : i === 1 && t > 10.9 ? 'Sent' : w.card;
-      const lastClick = w.clicks.filter(c => c <= t).pop();
-      if (lastClick !== undefined) { const p2 = w.tr(lastClick); ringAt(w.rg, w.x + p2.x, w.y + p2.y, lastClick, t); } else w.rg.style.opacity = 0;
-    });
-    // Codex
-    $('ln2').className = 'ln ' + (t < 8.7 ? '' : t >= 9.78 ? 'good' : 'bad');
-    $('ln6').innerHTML = '<i>7</i>' + (t < 9.3 ? '  return reserve(place, parse(time))' : '  return reserve(place, parse12h(time))');
-    const term = $('dTerm'); term.textContent = t < 9.8 ? '✕ 1 failing · expected "8:00 PM"' : '✓ 12 passing'; term.className = 'term' + (t >= 9.8 ? ' ok' : '');
-    // Gemini
-    $('dMail').textContent = typed(MAIL, t, 8.95, 30) + (t > 8.95 && t < 10.5 && Math.floor(t * 4) % 2 ? '|' : '');
-    $('dSend').style.transform = `scale(${t >= 10.85 && t < 10.93 ? 0.94 : 1})`;
-    $('dSend').style.opacity = t >= 10.9 ? 0.45 : 1;
-    // Cursor
-    FILES.forEach((f, i) => {
-      const at = CUR(i), row = $(`fr${i}`);
-      row.querySelector('span').textContent = t >= at + 0.06 ? `friday-dinner-0${i + 1}.jpg` : f;
-      row.className = 'row' + (t >= at + 0.06 ? ' new' : '') + (t >= at && t < at + 0.22 ? ' cur' : '');
-    });
-    // Antigravity
-    $('nItem').textContent = typed('Lucia’s (Fri)', t, 9.35, 22);
-    $('nAmt').textContent = typed('$120', t, 10.32, 30);
-    $('nNew').className = 'nr' + (t >= 9.3 && t < 10.5 ? ' cur' : '');
-    $('nTot').textContent = t >= 10.48 ? '$3,025' : '$2,905';
-
-    // the headline gets its own beat over the dimmed Mac; then esc, esc
-    const dim = Math.max(0.8 * eo((t - 9.95) / 0.25) * (1 - 0.15 * eo((t - 10.85) / 0.15)), 0.68 * eo((t - 11.0) / 0.2));
-    $('mDim').style.opacity = dim;
-    ESC.forEach((at, i) => {
-      const e = $(`esc${i + 1}`), d = 10 * eo((t - at) / 0.05) * (1 - eo((t - at - 0.12) / 0.08));
-      e.style.opacity = clamp((t - at) / 0.05);
-      e.style.left = (960 + (i ? 160 : -160) - 135) + 'px'; e.style.top = (430 - 115 + d) + 'px';
-    });
-    const bb = $('eBubble'); bb.style.left = (960 - bb.offsetWidth / 2) + 'px'; bb.style.top = '620px';
+    CAM.style.transform = `translate(${(960 - cam.x * cam.Z).toFixed(2)}px, ${(540 - cam.y * cam.Z).toFixed(2)}px) scale(${cam.Z.toFixed(4)})`;
+    const sp = spacePos(tc);
+    desks.forEach((d, i) => { d.style.transform = `translateX(${((i - sp) * (1920 + 70)).toFixed(1)}px)`; d.style.borderRadius = '0'; d.style.visibility = Math.abs(i - sp) < 1.05 ? 'inherit' : 'hidden'; });
+    menubar(['Notes', 'Calendar', 'Code', 'Mail', 'Finder', 'Numbers'][Math.round(sp)]);
+    $('menubar').style.display = ''; $('dock').style.display = '';
   }
 
   // the voice pill (screen space)
@@ -501,7 +657,7 @@ function render(t) {
   } else if (t >= 4.82 && t < 6.1) {
     voice('c', 'Changing course', B_WORDS);
     const m = eio((t - 4.82) / 0.3), s = lerp(0.62, 0.5, m);
-    const sp = toScreen(lastCam, cPos(t));
+    const sp = toScreen(camera(tc), cPos(t));
     const bx = sp.x - 80 - vp.offsetWidth * 0.5 / 2;
     voiceAt(B_TIMES.map(() => 0), t, lerp(960, bx, m), lerp(1000, sp.y, m), s, false, 1 - eo((t - 5.95) / 0.15));
   } else if (t >= 6.1 && t < 6.8) {
@@ -510,7 +666,33 @@ function render(t) {
     voiceAt([6.18], t, 960, 1000, 0.62, t < 6.4, u);
   } else vp.style.opacity = 0;
 
-  // J
+  // Mission Control
+  if (inMC && t < 12.05) {
+    if (!mcBuilt) {
+      mcBuilt = true;
+      desks.forEach(d => $('mc').appendChild(d));
+      mcClone = desks[0].cloneNode(true); mcClone.removeAttribute('id'); mcClone.querySelectorAll('[id]').forEach(e => e.removeAttribute('id'));
+      mcClone.querySelectorAll('.agent, .ring').forEach(e => e.remove());
+      $('mc').appendChild(mcClone);
+      $('mc').appendChild($('dock'));
+    }
+    $('C').style.opacity = eo((t - 10.7) / 0.2);
+    const thumb = (d, i) => { d.style.transform = `translate(${TX(i)}px, ${TY}px) scale(${TK})`; d.style.borderRadius = '30px'; d.style.visibility = 'inherit'; d.style.boxShadow = '0 40px 80px rgba(0,0,0,.5)'; };
+    thumb(mcClone, 0);
+    desks.slice(1).forEach((d, i) => thumb(d, i + 1));
+    const b = desks[0]; b.style.visibility = 'inherit'; b.style.borderRadius = '24px'; b.style.boxShadow = '0 40px 90px rgba(0,0,0,.55)';
+    b.style.transform = `translate(${BIG.x - 960 * BIG.k}px, ${BIG.y - 540 * BIG.k}px) scale(${BIG.k})`;
+    // agents in the thumbnails, drawn large enough to see
+    // esc, esc
+    $('mDim').style.opacity = 0.6 * eo((t - 11.0) / 0.2);
+    ESC.forEach((at, i) => {
+      const e = $(`esc${i + 1}`), d = 10 * eo((t - at) / 0.05) * (1 - eo((t - at - 0.12) / 0.08));
+      e.style.opacity = clamp((t - at) / 0.05);
+      e.style.left = (960 + (i ? 160 : -160) - 135) + 'px'; e.style.top = (500 - 115 + d) + 'px';
+    });
+    const bb = $('eBubble'); bb.style.left = (960 - bb.offsetWidth / 2) + 'px'; bb.style.top = '700px';
+  }
+
   if (t >= 12.05) {
     const lk = $('jLock');
     lk.style.transform = `translate(${960 - lk.offsetWidth / 2}px, ${440 - lk.offsetHeight / 2}px)`;

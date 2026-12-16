@@ -36,13 +36,15 @@ EV = [
     (4.92, 'whoosh_big', -8, 0),                                      # the pill moves to the pointer: changing course
     (5.50, 'click', 0, 0.2),                                          # 8:00
     (6.50, 'click', 0, 0.2), (6.53, 'confirm', -10, 0.2),             # Reserve, reserved (held half a second)
-    (7.12, 'whoosh_airy', -20, 0.3),                                  # pan to Calendar
+    (7.00, 'whoosh_airy', -16, 0.3),                                  # swipe to Desktop 2: Calendar
     (7.50, 'click', -2, 0.35), (7.52, 'confirm', -14, 0.35),          # the event lands
-    (7.95, 'whoosh_big', -13, 0),                                     # pull back to every agent
-    (8.70, 'click', -9, 0.1), (9.75, 'click', -9, 0.1), (9.80, 'confirm', -18, 0.1),       # Codex: the test passes
-    (8.90, 'click', -9, -0.5), (10.85, 'click', -8, -0.5), (10.90, 'confirm', -19, -0.5),  # Gemini: sent
-    (9.30, 'click', -10, 0.3), (10.30, 'click', -10, 0.3),                                # Antigravity: the budget
-    (9.97, 'whoosh_airy', -18, 0),                                    # the headline over the dimmed Mac
+    (7.80, 'whoosh_airy', -18, 0.2), (8.35, 'whoosh_airy', -19, -0.2),  # swipe to the code, then Mail
+    (8.90, 'whoosh_airy', -19, 0.2), (9.45, 'whoosh_airy', -19, -0.2),  # then Finder, then Numbers
+    (7.98, 'click', -9, 0.1), (8.08, 'confirm', -18, 0.1),            # Codex: the test passes
+    (8.10, 'click', -9, -0.3),                                        # Gemini: into the reply
+    (9.30, 'click', -10, 0.3), (9.97, 'click', -10, 0.3),             # Antigravity: the budget
+    (10.00, 'whoosh_big', -16, 0),                                    # Any agent.
+    (10.70, 'whoosh_airy', -14, 0),                                   # Mission Control: every desktop
     (11.00, 'key1', -4, -0.1), (11.00, 'lowhit', 2, 0),              # esc
     (11.50, 'key1', -3, 0.1), (11.50, 'impact_dark', 4, 0), (11.53, 'shutdown', -10, 0),   # esc: everything stops
     (12.05, 'whoosh_airy', -12, 0), (12.14, 'impact_dark', 5, 0),    # the mark lands
@@ -51,8 +53,8 @@ EV = [
 # typing in Notes (2.62-4.5), soft and uneven
 for i, t in enumerate([2.62 + k / 10.6 for k in range(20)]):
     EV.append((t + (0.012 if i % 3 == 1 else 0), 'key2', 2 - (i % 4) * 1.5, 0.25))
-for i in range(7):                                                    # Cursor renaming photos
-    EV.append((9.1 + i * 0.28, 'click', -12, -0.2))
+for i in range(8):                                                    # Cursor renaming photos
+    EV.append((8.45 + i * 0.13, 'click', -14, -0.2))
 
 def build(out):
     args, chains, labels = ['ffmpeg', '-y', '-v', 'error'], [], []
