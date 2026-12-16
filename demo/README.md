@@ -60,3 +60,11 @@ node render.js . demo.html --snap 31 1920 1080 30 5.5 11.2 19.9   # stills to ch
 ```
 
 `render.js` renders with Chromium's software rasterizer and fixed colour and font settings, so the same `t` gives byte-identical frames between runs. It uses Playwright's browser, or any Chromium in the Playwright cache, or `CHROMIUM=<path>`.
+
+## film5: the brand cut (15.5 s)
+
+`film5.html` tells the film4 story in a brand-led look: a MacBook opening, ⌘⌥ keycaps with the ask, close-ups of the screen while Claude books Lucia's behind your Notes, "no, make it 8." as kinetic type, "Talk over it.", four agents each on its own desktop, two esc keys on an orange card, then the lockup. The score is `sound5.py` (same licensed audio as film4, not in the repo).
+
+    python3 sound5.py score5.wav
+    mkdir -p .frames && FRAMEDIR=.frames SUB=3 nice -n 19 node render.js . film5.html hands-brand.mp4 15.5 1920 1080 30
+    ffmpeg -i hands-brand.mp4 -i score5.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k -shortest hands-brand-sound.mp4
