@@ -9,6 +9,8 @@ import AppKit
 final class ModifierHold {
     var onStart: () -> Void = {}
     var onEnd: () -> Void = {}
+    /// The chord pressed and let go quickly, with nothing else pressed.
+    var onTap: () -> Void = {}
 
     private let chord: NSEvent.ModifierFlags
     private let delay: TimeInterval
@@ -69,6 +71,7 @@ final class ModifierHold {
             pending = work
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         } else {
+            if pending != nil, !blocked { onTap() }
             pending?.cancel()
             pending = nil
             if flags.isEmpty { blocked = false }

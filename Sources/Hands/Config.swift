@@ -36,9 +36,9 @@ enum Config {
     private static let d = UserDefaults.standard
 
     static let claudePresets: [ModelPreset] = [
-        ModelPreset(backend: .claude, model: "sonnet", label: "Sonnet"),
-        ModelPreset(backend: .claude, model: "opus", label: "Opus"),
-        ModelPreset(backend: .claude, model: "haiku", label: "Haiku"),
+        ModelPreset(backend: .claude, model: "sonnet", label: "Sonnet · fast"),
+        ModelPreset(backend: .claude, model: "opus", label: "Opus · smartest"),
+        ModelPreset(backend: .claude, model: "haiku", label: "Haiku · fastest"),
     ]
 
     static let fallbackAgyPresets: [ModelPreset] = [
@@ -192,6 +192,21 @@ enum Config {
         get { d.object(forKey: "planWhileTalking") as? Bool ?? true }
         set { d.set(newValue, forKey: "planWhileTalking") }
     }
+
+    /// The user's own standing instructions for Hands, added to every agent's system prompt.
+    static var customInstructions: String {
+        get { d.string(forKey: "customInstructions") ?? "" }
+        set { d.set(newValue, forKey: "customInstructions") }
+    }
+
+    /// How long agent pointers take to glide: 1 is normal, more is slower (easier to follow along).
+    static var pointerGlide: Double {
+        get { d.object(forKey: "pointerGlide") as? Double ?? 1.0 }
+        set { d.set(newValue, forKey: "pointerGlide") }
+    }
+
+    /// Seconds a send or delete waits on screen, stoppable with Esc, before it happens.
+    static let countdownSeconds = 3
 
     /// Follow-up questions within this window continue the same conversation.
     static let followUpWindow: TimeInterval = 180

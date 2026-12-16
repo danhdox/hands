@@ -152,7 +152,7 @@ final class ToolHost {
             case "act": return try await act(args)
             case "open_app": return try await openApp(args)
             case "draw": return try await draw(args)
-            case "say": return say(args)
+            case "say": return try await say(args)
             case "ping": return ["text": "ok"]
             default: return ["error": "Unknown tool."]
             }
@@ -456,8 +456,27 @@ final class ToolHost {
         return ["text": "Drew \(resolved.count) mark(s) for \(Int(seconds)) s."]
     }
 
-    private func say(_ args: [String: Any]) -> [String: Any] {
+    private func say(_ args: [String: Any]) async throws -> [String: Any] {
         let text = args["text"] as? String ?? ""
+        // With an element or x,y, the text appears in a card beside that spot, on the agent's own pointer.
+        if args["element"] != nil || (args["x"] != nil && args["y"] != nil) {
+            var id = (args["window_id"] as? NSNumber)?.uint32Value ?? 0
+            if id == 0, let w = window(for: args) { id = w.id }
+            let look: Look
+            if let cached = looks[id] { look = cached } else { look = try await capture(id == 0 ? nil : Windows.find(id)).1 }
+            let ctx = ActionContext(pid: look.pid, windowID: id == 0 ? nil : id, shot: look.shot, items: look.items)
+            var mark = Mark(kind: "click")
+            mark.element = (args["element"] as? NSNumber)?.intValue
+            mark.x = (args["x"] as? NSNumber)?.doubleValue
+            mark.y = (args["y"] as? NSNumber)?.doubleValue
+            guard let spot = Agent.resolve(Reply(say: "", marks: [mark]), ctx: ctx).first?.anchor else {
+                return ["error": "I couldn't find that element or point. Run hands_look again for fresh ids."]
+            }
+            let s = seat()
+            s.cursor.present(title: s.identity.name, text, at: spot, linger: AgentCursor.readingTime(text))
+            if args["speak"] as? Bool == true { speaker.speak(text) }
+            return ["text": "Shown beside that spot."]
+        }
         hud.show("Hands", text, autoHideAfter: max(5, Double(text.count) / 15))
         if args["speak"] as? Bool == true { speaker.speak(text) }
         return ["text": "Shown to the user."]
@@ -532,8 +551,13 @@ enum MCPBridge {
                                 "marks": ["type": "array", "items": markSchema],
                                 "say": ["type": "string"], "seconds": ["type": "number"],
                              ]) { a, _ in a }]],
-            ["name": "hands_say", "description": "Show a short message to the user in the Hands bubble by their mouse, optionally spoken aloud.",
-             "inputSchema": ["type": "object", "required": ["text"], "properties": ["text": ["type": "string"], "speak": ["type": "boolean"]]]],
+            ["name": "hands_say", "description": "Show a short message to the user, optionally spoken aloud. By default it appears in the Hands bubble by their mouse; give element (or x,y screenshot pixels) with window_id or app to place it in a card right beside that thing, on your own pointer.",
+             "inputSchema": ["type": "object", "required": ["text"],
+                             "properties": target.merging([
+                                "text": ["type": "string"], "speak": ["type": "boolean"],
+                                "element": ["type": "integer", "description": "Element id from the latest hands_look of that window"],
+                                "x": ["type": "number"], "y": ["type": "number"],
+                             ]) { a, _ in a }]],
         ]
     }
 
@@ -910,6 +934,7 @@ enum CLIBridge {
       hands act --window 1234 '{"type":"menu","text":"File > New Finder Window"}'
       hands open-app "iPhone Mirroring"
       hands say "Done!"
+      hands say --app Finder --element 12 "This is the folder"
 
     Action types: click, double_click, right_click, drag, type, set_value, key, menu, scroll, open_app, use_window, wait.
     Safety: never approve macOS permission prompts, type passwords/secrets, or buy/pay/move money;
@@ -965,6 +990,8 @@ enum CLIBridge {
             guard !text.isEmpty else { fail("Usage: hands say <text> [--speak]", asJSON: asJSON) }
             toolArgs["text"] = text
             if parsed.flags.contains("speak") { toolArgs["speak"] = true }
+            if let el = parsed.values["element"].flatMap(Int.init) { toolArgs["element"] = el }
+            if let x = parsed.values["x"].flatMap(Double.init), let y = parsed.values["y"].flatMap(Double.init) { toolArgs["x"] = x; toolArgs["y"] = y }
         case "act":
             tool = "act"
             let rawJSON = parsed.values["actions"] ?? parsed.positional.first ?? readStdinIfPiped()

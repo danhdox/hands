@@ -13,8 +13,12 @@ It's a small native menu-bar app. By default it runs on your own signed-in [Clau
 - **Does it for you, in the background.** "Open TextEdit and write…" An agent works in that app through accessibility and events sent only to that app. **Your mouse pointer and keyboard focus are never moved**, so you keep working.
 - **Several agents at once.** Every request starts its own agent, with its own coloured pointer. Agents can work in windows that are covered or on other desktops.
 - **Shared memory.** All agents share one history, so "do the same in the other window" or "send it" makes sense to them.
-- **Asks before it matters.** Before sending, deleting, submitting or changing settings, the agent asks you, and your next words go to that agent.
-- **Talk over it.** While an agent works, start with a correction ("no…", "wait…", "actually…", "instead…", "the other one…") and it drops the step it's on and carries on your way. Say "stop" to stop it, or press **Esc twice** to stop every agent. Anything else starts a new agent alongside.
+- **Asks before it matters.** Before submitting a form, changing settings, or sending or deleting something you didn't clearly ask for, the agent asks you, and your next words go to that agent. When you did ask ("send it", "delete that folder"), it shows **"Sending in 3… Esc to stop"** first, and one Esc stops it.
+- **Talk over it.** While an agent works, start with a correction ("no…", "wait…", "actually…", "instead…", "the other one…") and it drops the step it's on and carries on your way. Say "stop" or tap **⌘⌥** to stop the newest agent, or press **Esc twice** to stop every agent. Anything else starts a new agent alongside.
+- **Type to it while it works.** In the ⌃⌥Space panel, click a running agent and what you type goes to that agent: an answer, or a change of course.
+- **Always clear what's acting.** While agents work, a glass pill at the top of the screen lists them, each with a stop button, and the screen edges glow softly in the newest agent's colour.
+- **Teach me.** "Teach me how to…" or "show me how…" and Hands never clicks for you: it rings the spot for each step, waits for your own click there (nudging you if you miss), then shows the next one.
+- **Your settings.** Instructions every agent follows, a pointer speed (slow it down to follow along), fast or smart models, and Clear shared memory, all in the menu.
 - **Claude Code can use it too.** Hands includes an MCP server, so Claude Code sessions can look at and work in your Mac's apps with the same background tools.
 
 ## Safety
@@ -75,7 +79,7 @@ New Claude Code sessions then have these tools:
 | `hands_act` | Clicks, drags, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background |
 | `hands_open_app` | Opens an app without bringing it in front |
 | `hands_draw` | Draws on screen to show you something |
-| `hands_say` | Shows a message in the bubble, optionally spoken |
+| `hands_say` | Shows a message in the bubble, or in a card beside an element or point you give it, optionally spoken |
 
 Every agent gets its own pointer, so you can always tell who is doing what:
 

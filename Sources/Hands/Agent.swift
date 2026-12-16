@@ -15,6 +15,10 @@ final class Agent: ObservableObject, Identifiable {
     let started = Date()
     @Published private(set) var phase: Phase = .thinking
     @Published private(set) var status = "Thinking"
+    /// A send or delete is counting down on screen; Esc stops it.
+    @Published private(set) var countingDown = false
+    /// Teaching the user: it points at each step and waits for their own click; it never acts.
+    private(set) var teaching = false
 
     private(set) var pid: pid_t?
     private(set) var windowID: CGWindowID?
@@ -27,6 +31,8 @@ final class Agent: ObservableObject, Identifiable {
     var onReport: ((Agent, String, [ResolvedMark], Outcome) -> Void)?
     /// Short descriptions of the other running agents, for shared awareness.
     var others: (() -> [String])?
+    /// Speaks a teaching step aloud (the app's speaker), when replies are spoken.
+    var onSpeak: ((String) -> Void)?
 
     /// Agent colours. Claude's own pointer (Claude Code using Hands) is orange, so agents never are.
     static let palette: [NSColor] = [.systemBlue, .systemPink, .systemGreen, .systemPurple, .systemTeal, .systemIndigo, .systemRed]
@@ -46,6 +52,13 @@ final class Agent: ObservableObject, Identifiable {
         if let pid { windowID = Windows.front(of: pid)?.id }
         cursor = AgentCursor(color: self.color, identity: AgentIdentity.forBackend(Config.backend))
         overlay.color = self.color
+        teaching = Agent.isTeach(task)
+    }
+
+    /// "teach me…", "show me how…", "walk me through…": the user wants to do it themselves.
+    static func isTeach(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["teach me", "show me how", "walk me through", "help me learn", "how do i do this myself"].contains { t.contains($0) }
     }
 
     var isActive: Bool { phase == .thinking || phase == .working || phase == .waiting }
@@ -89,6 +102,7 @@ final class Agent: ObservableObject, Identifiable {
     /// from fewer words is corrected in the same conversation; one still running on other words is dropped.
     func start(final words: String) {
         task = words
+        teaching = Agent.isTeach(words)
         guard head != nil else { return start() }
         History.shared.add(.user, words, agent: id)
         if Agent.sameWords(words, headWords) {
@@ -188,7 +202,9 @@ final class Agent: ObservableObject, Identifiable {
         var prompt = firstPrompt
         var failures = 0
         do {
-            for step in 0..<Config.maxActSteps {
+            var step = -1
+            while step + 1 < (teaching ? 30 : Config.maxActSteps) {
+                step += 1
                 try Task.checkCancellation()
                 phase = step == 0 ? .thinking : .working
                 if step == 0 { status = "Thinking" }
@@ -205,7 +221,8 @@ final class Agent: ObservableObject, Identifiable {
                     reply = try await brain.ask(question: prompt, shot: shot, elements: items, situation: situation)
                 }
                 try Task.checkCancellation()
-                NSLog("Hands #%d step %d: %@ actions=%d done=%@", id, step, reply.say, reply.actions?.count ?? 0, String(describing: reply.done))
+                NSLog("Hands #%d step %d: %@ actions=%d done=%@ countdown=%@ teach=%@", id, step, reply.say, reply.actions?.count ?? 0,
+                      String(describing: reply.done), reply.countdown ?? "-", String(describing: reply.teach))
 
                 let ctx = ActionContext(pid: pid ?? 0, windowID: window?.id, shot: shot, items: items)
                 let marks = Agent.resolve(reply, ctx: ctx)
@@ -218,7 +235,39 @@ final class Agent: ObservableObject, Identifiable {
                     onReport?(self, q, marks, .question)
                     return
                 }
-                let actions = Config.allowActions ? (reply.actions ?? []) : []
+                if reply.teach == true { teaching = true }
+                if teaching {
+                    // The user does each step: point at it, wait for their own click there, then look again.
+                    guard reply.done != true, let target = marks.first(where: { $0.kind != .note }) else {
+                        History.shared.add(.hands, reply.say, agent: id)
+                        finish(.done, reply.say)
+                        show(marks)
+                        onReport?(self, reply.say, marks, reply.done == true ? .finished : .answer)
+                        return
+                    }
+                    History.shared.add(.hands, reply.say, agent: id)
+                    phase = .waiting
+                    status = reply.say
+                    overlay.show(marks)
+                    cursor.present(title: "Your turn", reply.say, at: target.anchor, linger: nil)
+                    if Config.speakReplies { onSpeak?(reply.say) }
+                    let clicked = try await waitForUserClick(on: target)
+                    overlay.clear()
+                    guard clicked else {
+                        let msg = "I'll stop the lesson here. Ask me to pick it up again."
+                        History.shared.add(.hands, msg, agent: id)
+                        finish(.done, msg)
+                        onReport?(self, msg, [], .finished)
+                        return
+                    }
+                    History.shared.add(.did, "the user clicked it", agent: id)
+                    phase = .thinking
+                    status = "Next step"
+                    try await Task.sleep(nanoseconds: 900_000_000)   // let the app react to their click
+                    prompt = "The user clicked where you showed them. Here is the screen now. Show the next step the same way (teach true, one click mark), or set done if they've finished."
+                    continue
+                }
+                var actions = Config.allowActions ? (reply.actions ?? []) : []
                 if actions.isEmpty {
                     History.shared.add(.hands, reply.say, agent: id)
                     finish(.done, reply.say)
@@ -230,6 +279,12 @@ final class Agent: ObservableObject, Identifiable {
                 phase = .working
                 status = reply.say
                 cursor.say(reply.say)
+                if let label = reply.countdown?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                    // A send or delete the user asked for: a few seconds on screen to stop it, then it happens.
+                    try await countdown(label, near: marks.first?.anchor ?? ActionFeedback.windowAnchor(ctx))
+                    actions = actions.map { var a = $0; a.confirmed = true; return a }
+                    History.shared.add(.did, "\(label.lowercased()) after a \(Config.countdownSeconds) s countdown", agent: id)
+                }
                 var notes: [String] = []
                 var current = ctx
                 var failed = false
@@ -251,9 +306,13 @@ final class Agent: ObservableObject, Identifiable {
                 }
                 History.shared.add(.did, notes.joined(separator: ", "), agent: id)
                 if failed {
+                    NSLog("Hands #%d: %@", id, notes.last ?? "")
                     failures += 1
                     if failures >= 3 { throw HandsError.message("I kept running into problems, so I stopped. \(notes.last ?? "")") }
                     prompt = "\(notes.joined(separator: "; ")). Look at the screen again and try another way, or set done if you can't."
+                    if notes.last?.contains("BLOCKED") == true {
+                        prompt += " Hands blocks sends and deletes that weren't confirmed. If the user clearly asked for this send or delete, do that step again with `countdown` set (\"Sending\", \"Deleting\"); otherwise ask with `confirm`."
+                    }
                     continue
                 }
                 failures = 0
@@ -280,6 +339,63 @@ final class Agent: ObservableObject, Identifiable {
             finish(.failed, error.localizedDescription)
             onReport?(self, error.localizedDescription, [], .failed)
         }
+    }
+
+    /// Shows "Sending in 3… Esc to stop" and counts down. Stopping the agent cancels it (and the send).
+    private func countdown(_ label: String, near spot: CGPoint?) async throws {
+        countingDown = true
+        defer { countingDown = false }
+        if let spot { cursor.move(to: spot) }
+        for n in stride(from: Config.countdownSeconds, to: 0, by: -1) {
+            status = "\(label) in \(n)… Esc to stop"
+            cursor.say(status)
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        status = "\(label)…"
+        cursor.say(status)
+    }
+
+    /// Waits for the user's own click on the spot (2 minutes at most). Clicks elsewhere get a nudge
+    /// toward it. Only watches: the click goes to their app as usual.
+    private func waitForUserClick(on mark: ResolvedMark) async throws -> Bool {
+        let hit = mark.rect.width > 4 ? mark.rect.insetBy(dx: -16, dy: -16)
+                                      : CGRect(x: mark.anchor.x - 34, y: mark.anchor.y - 34, width: 68, height: 68)
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
+        final class Wait { var monitor: Any?; var done = false; var cont: CheckedContinuation<Bool, Never>? }
+        let wait = Wait()
+        let end: @MainActor (Bool) -> Void = { result in
+            guard !wait.done else { return }
+            wait.done = true
+            if let m = wait.monitor { NSEvent.removeMonitor(m) }
+            wait.monitor = nil
+            wait.cont?.resume(returning: result)
+        }
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                wait.cont = cont
+                wait.monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+                    let loc = NSEvent.mouseLocation
+                    let p = CGPoint(x: loc.x, y: primaryTop - loc.y)   // to global top-left, like the marks
+                    MainActor.assumeIsolated {
+                        if hit.contains(p) { self?.cursor.say("There."); end(true) }
+                        else { self?.cursor.say(Agent.nudge(from: p, to: mark.anchor)) }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 120) { end(false) }
+            }
+        } onCancel: {
+            DispatchQueue.main.async { end(false) }
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
+    /// "A little more to the left", toward the spot from where they clicked.
+    static func nudge(from p: CGPoint, to t: CGPoint) -> String {
+        let dx = t.x - p.x, dy = t.y - p.y
+        let far = hypot(dx, dy) > 160
+        let way = abs(dx) > abs(dy) ? (dx > 0 ? "to the right" : "to the left") : (dy > 0 ? "lower" : "higher")
+        return far ? "Not quite. Look for the ring, \(way)." : "A little \(way)."
     }
 
     private var appName: String {
@@ -419,9 +535,10 @@ final class AgentCursor {
     private var glideTime: CFTimeInterval = 0
     private var velocity: CGPoint = .zero   // points per second, for the lean
     private var hideWork: DispatchWorkItem?
-    private let size = CGSize(width: 680, height: 300)
-    private let tip = CGPoint(x: 340, y: 230)   // where the tip sits inside the panel
+    private let size = CGSize(width: 680, height: 520)
+    private let tip = CGPoint(x: 340, y: 260)   // where the tip sits inside the panel (room for the card above or below)
     private var cardOnLeft = false
+    private var cardAbove = false      // near the bottom of the screen (the Dock), the card goes above the pointer
 
     /// `identity` badges the pointer with the agent's icon and themes its card (Claude, Codex, Antigravity…).
     init(color: NSColor, identity: AgentIdentity? = nil) {
@@ -580,7 +697,7 @@ final class AgentCursor {
         dot.frame = NSRect(x: pad, y: h - pad - 9, width: 7, height: 7)
         titleLabel.frame = NSRect(x: identity == nil ? pad + 12 : pad, y: h - pad - 13, width: titleLabel.frame.width + 4, height: 15)
         let x = cardOnLeft ? tip.x - 14 - w : tip.x + (identity == nil ? 18 : 38)
-        card.frame = NSRect(x: x, y: tip.y - 22 - h, width: w, height: h)
+        card.frame = NSRect(x: x, y: cardAbove ? tip.y + 16 : tip.y - 22 - h, width: w, height: h)
         cardBlur?.frame = NSRect(x: 0, y: 0, width: w, height: h)
         cardSheen?.frame = NSRect(x: 0, y: 0, width: w, height: h)
         if card.isHidden {
@@ -632,7 +749,7 @@ final class AgentCursor {
         let dist = hypot(dx, dy)
         from = p
         glideStart = CACurrentMediaTime()
-        glideTime = dist < 2 ? 0 : min(0.85, max(0.24, 0.16 + 0.1 * log2(1 + dist / 18)))
+        glideTime = dist < 2 ? 0 : min(0.85, max(0.24, 0.16 + 0.1 * log2(1 + dist / 18))) * Config.pointerGlide
         // Bow the path a little to one side, as a wrist pivoting would; more on longer moves, capped.
         let bow = min(dist * 0.12, 48) * (dx >= 0 ? 1 : -1)
         let nx = -dy / max(dist, 1), ny = dx / max(dist, 1)
@@ -648,7 +765,7 @@ final class AgentCursor {
 
     /// Waits until the pointer has glided to where it was sent (at most `limit` seconds).
     func arrive(limit: TimeInterval = 1.2) async {
-        let end = Date().addingTimeInterval(limit)
+        let end = Date().addingTimeInterval(limit * max(1, Config.pointerGlide))
         while Date() < end, let p = position, hypot(goal.x - p.x, goal.y - p.y) > 0.5 {
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
@@ -716,6 +833,11 @@ final class AgentCursor {
         if left != cardOnLeft {
             cardOnLeft = left
             if !card.isHidden { card.frame.origin.x = left ? tip.x - 14 - card.frame.width : tip.x + (identity == nil ? 18 : 38) }
+        }
+        let above = p.y - (screen?.visibleFrame.minY ?? -.greatestFiniteMagnitude) < max(card.frame.height, 60) + 40
+        if above != cardAbove {
+            cardAbove = above
+            if !card.isHidden { card.frame.origin.y = above ? tip.y + 16 : tip.y - 22 - card.frame.height }
         }
         panel.setFrameOrigin(CGPoint(x: p.x - tip.x, y: p.y - tip.y))
     }

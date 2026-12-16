@@ -14,7 +14,7 @@ final class AgentStore: ObservableObject {
 @MainActor
 final class HandsPanel {
     private let panel: KeyPanel
-    var onSubmit: ((String) -> Void)?
+    var onSubmit: ((String, Agent?) -> Void)?
     var onStop: ((Agent) -> Void)?
     var isVisible: Bool { panel.isVisible }
 
@@ -37,7 +37,7 @@ final class HandsPanel {
         panel.minSize = NSSize(width: 360, height: 300)
 
         let view = PanelView(store: store, history: History.shared,
-                             submit: { [weak self] text in self?.onSubmit?(text) },
+                             submit: { [weak self] text, agent in self?.onSubmit?(text, agent) },
                              stop: { [weak self] agent in self?.onStop?(agent) },
                              close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: view)
@@ -90,10 +90,11 @@ private final class KeyPanel: NSPanel {
 private struct PanelView: View {
     @ObservedObject var store: AgentStore
     @ObservedObject var history: History
-    let submit: (String) -> Void
+    let submit: (String, Agent?) -> Void
     let stop: (Agent) -> Void
     let close: () -> Void
     @State private var text = ""
+    @State private var target: Agent?      // the running agent the next message goes to, if picked
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -114,7 +115,14 @@ private struct PanelView: View {
             let running = store.agents.filter(\.isActive)
             if !running.isEmpty {
                 VStack(spacing: 6) {
-                    ForEach(running) { AgentRow(agent: $0, stop: stop) }
+                    ForEach(running) { agent in
+                        AgentRow(agent: agent, stop: stop, picked: target === agent)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                target = target === agent ? nil : agent
+                                focused = true
+                            }
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
@@ -143,7 +151,20 @@ private struct PanelView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("Ask Hands, or give it a task", text: $text)
+                if let t = target, t.isActive {
+                    Button { target = nil } label: {
+                        HStack(spacing: 4) {
+                            Circle().fill(Color(nsColor: t.color)).frame(width: 7, height: 7)
+                            Text("#\(t.id)").font(.system(size: 12, weight: .semibold))
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Capsule().fill(Color(nsColor: t.color).opacity(0.18)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Talking to this agent. Click to start new tasks instead.")
+                }
+                TextField(target?.isActive == true ? "Tell it something: \"no, the other one\"" : "Ask Hands, or give it a task (click an agent to talk to it)", text: $text)
                     .textFieldStyle(.plain)
                     .font(.system(size: 15))
                     .focused($focused)
@@ -168,13 +189,14 @@ private struct PanelView: View {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         text = ""
-        submit(t)
+        submit(t, target?.isActive == true ? target : nil)
     }
 }
 
 private struct AgentRow: View {
     @ObservedObject var agent: Agent
     let stop: (Agent) -> Void
+    var picked = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -192,6 +214,8 @@ private struct AgentRow: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(Color(nsColor: agent.color).opacity(picked ? 0.9 : 0), lineWidth: 1.5))
     }
 }
 

@@ -28,6 +28,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let speaker = Speaker()
     private let store = AgentStore()
     private lazy var panel = HandsPanel(store: store)
+    private let pill = AgentPill()                 // running agents at the top of the screen, and the edge glow
     private var nextAgentID = (History.shared.entries.map(\.agent).max() ?? 0) + 1
     private var pendingReports: [() -> Void] = []
     private var watchers: [Int: AnyCancellable] = [:]
@@ -54,8 +55,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fileBridge = FileBridge { request in await host.handle(request) }
         fileBridge?.start()
         Config.refreshAgyModels()
-        panel.onSubmit = { [weak self] text in self?.route(text) }
+        panel.onSubmit = { [weak self] text, agent in self?.followUp(text, to: agent) }
         panel.onStop = { [weak self] agent in self?.stop(agent) }
+        pill.onStop = { [weak self] agent in self?.stop(agent) }
 
         // Esc twice within a second stops every agent. Watched, never swallowed: Esc stays the user's key.
         let onEsc: (NSEvent) -> Void = { [weak self] e in
@@ -67,6 +69,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         modifierHold.onStart = { [weak self] in self?.startListening() }
         modifierHold.onEnd = { [weak self] in self?.finishListening() }
+        // A quick tap of ⌘⌥ (not held to talk) while an agent works stops the newest one.
+        modifierHold.onTap = { [weak self] in
+            guard let self, !self.listening, let newest = self.store.active.last else { return }
+            self.stop(newest)
+            self.hud.show("Hands", "Stopped.", autoHideAfter: 2)
+        }
         listener.onPartial = { [weak self] text in
             guard let self, self.listening else { return }
             self.hud.show("Listening", text)
@@ -113,6 +121,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for i in args.indices where args[i] == "--then" && i + 2 < args.count {
             let delay = Double(args[i + 1]) ?? 3, words = args[i + 2]
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.route(words) }
+        }
+        // `--tell <seconds> "words"` types words to the newest running agent, as if picked in the panel.
+        for i in args.indices where args[i] == "--tell" && i + 2 < args.count {
+            let delay = Double(args[i + 1]) ?? 3, words = args[i + 2]
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                NSLog("Hands: telling #%d \"%@\"", self.store.active.last?.id ?? 0, words)
+                self.followUp(words, to: self.store.active.last)
+            }
         }
         // `--speak "words"` plays words in as if spoken (a word every 0.25 s, then let go), to test planning
         // while talking; it prints how long after letting go the first action started.
@@ -231,7 +248,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub.addItem(customItem)
         modelItem.submenu = sub
         menu.addItem(modelItem)
-        menu.addItem(item("Clear history", #selector(menuClearHistory)))
+        menu.addItem(item("Instructions for Hands…", #selector(menuInstructions)))
+        let speedItem = NSMenuItem(title: "Pointer speed", action: nil, keyEquivalent: "")
+        let speedSub = NSMenu()
+        for (label, value) in [("Fast", 0.7), ("Normal", 1.0), ("Slow, to follow along", 1.8)] {
+            let mi = item(label, #selector(menuPointerSpeed(_:)))
+            mi.representedObject = value
+            mi.state = abs(Config.pointerGlide - value) < 0.01 ? .on : .off
+            speedSub.addItem(mi)
+        }
+        speedItem.submenu = speedSub
+        menu.addItem(speedItem)
+        menu.addItem(item("Clear shared memory…", #selector(menuClearHistory)))
         menu.addItem(item("Permissions…", #selector(menuPermissions)))
         menu.addItem(.separator())
         menu.addItem(item("Quit Hands", #selector(menuQuit), key: "q"))
@@ -320,7 +348,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc private func menuPointerSpeed(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? Double { Config.pointerGlide = v }
+    }
+
+    @objc private func menuInstructions() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Instructions for Hands"
+        alert.informativeText = "Every agent follows these, for example \"Always reply in one short sentence\" or \"Use Chrome, not Safari\". New agents pick up changes."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: 380, height: 140)
+        scroll.borderType = .bezelBorder
+        let text = scroll.documentView as! NSTextView
+        text.string = Config.customInstructions
+        text.font = .systemFont(ofSize: 13)
+        text.isRichText = false
+        alert.accessoryView = scroll
+        alert.window.initialFirstResponder = text
+        if alert.runModal() == .alertFirstButtonReturn { Config.customInstructions = text.string }
+    }
+
     @objc private func menuClearHistory() {
+        NSApp.activate(ignoringOtherApps: true)
+        let confirm = NSAlert()
+        confirm.messageText = "Clear Hands' shared memory?"
+        confirm.informativeText = "This deletes the shared history every agent reads, and Hands' saved screenshots. Agents forget earlier requests. It can't be undone."
+        confirm.addButton(withTitle: "Clear")
+        confirm.addButton(withTitle: "Cancel")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
         History.shared.clear()
         ScreenGrabber.deleteShots()
         hud.show("Hands", "History cleared.", autoHideAfter: 2)
@@ -485,6 +543,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func escPressed() {
         let now = Date()
         defer { lastEsc = now }
+        // One Esc stops a send or delete that is counting down.
+        let counting = store.active.filter(\.countingDown)
+        if !counting.isEmpty {
+            counting.forEach(stop)
+            lastEsc = nil
+            hud.show("Hands", "Stopped. Nothing was sent.", autoHideAfter: 2)
+            return
+        }
         guard let last = lastEsc, now.timeIntervalSince(last) < 1.0, !store.active.isEmpty else { return }
         lastEsc = nil
         let n = store.active.count
@@ -550,11 +616,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         agent.onReport = { [weak self] agent, text, marks, outcome in
             self?.report(agent, text, marks, outcome)
         }
+        agent.onSpeak = { [weak self] text in self?.speaker.speak(text) }
         // When the agent starts working, its own pointer takes over from the bubble.
         watchers[agent.id] = agent.$phase.sink { [weak self] phase in
             guard let self else { return }
-            if phase == .working, self.hudOwner == agent.id, !self.listening { self.hud.hide(); self.hudOwner = nil }
-            DispatchQueue.main.async { self.updateIcon() }
+            if phase == .working || (phase == .waiting && agent.teaching), self.hudOwner == agent.id, !self.listening { self.hud.hide(); self.hudOwner = nil }
+            DispatchQueue.main.async { self.updateIcon(); self.pill.update(self.store.active) }
         }
         store.agents.append(agent)
         store.agents.removeAll { !$0.isActive && $0.started < Date().addingTimeInterval(-3600) }
@@ -568,6 +635,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         agent.clearMarks()
         if hudOwner == agent.id { hud.hide(); hudOwner = nil }
         updateIcon()
+        pill.update(store.active)
+    }
+
+    /// Typed in the panel. With an agent picked there, the words go to it: an answer if it's waiting,
+    /// else a change of course (like talking over it). Otherwise they're routed like speech.
+    private func followUp(_ text: String, to agent: Agent?) {
+        guard let agent, agent.isActive else { return route(text) }
+        if Self.isStopWord(text) { stop(agent); return }
+        agent.clearMarks()
+        if agent.phase == .waiting { agent.answer(text) } else { agent.steer(text) }
     }
 
     /// Shows and speaks what an agent has for the user. Held back while they're talking.
