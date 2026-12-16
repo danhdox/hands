@@ -131,6 +131,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.followUp(words, to: self.store.active.last)
             }
         }
+        // `--esc-twice <seconds>` acts as if Esc were pressed twice then (to test stopping every agent).
+        if let i = args.firstIndex(of: "--esc-twice"), i + 1 < args.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (Double(args[i + 1]) ?? 5)) { [weak self] in
+                self?.escPressed()
+                self?.escPressed()
+            }
+        }
         // `--speak "words"` plays words in as if spoken (a word every 0.25 s, then let go), to test planning
         // while talking; it prints how long after letting go the first action started.
         if let i = args.firstIndex(of: "--speak"), i + 1 < args.count {
@@ -551,10 +558,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hud.show("Hands", "Stopped. Nothing was sent.", autoHideAfter: 2)
             return
         }
-        guard let last = lastEsc, now.timeIntervalSince(last) < 1.0, !store.active.isEmpty else { return }
+        guard let last = lastEsc, now.timeIntervalSince(last) < 1.0 else { return }
         lastEsc = nil
-        let n = store.active.count
+        // Hands' own agents, and outside agents (Codex, Cursor, Claude Code…) working through Hands' tools.
+        let mine = store.active.count
         store.active.forEach(stop)
+        let n = mine + toolHost.stopAll()
+        NSLog("Hands: Esc twice stopped %d agent(s) (%d outside)", n, n - mine)
+        guard n > 0 else { return }
         hud.show("Hands", n == 1 ? "Stopped." : "Stopped all \(n) agents.", autoHideAfter: 2)
     }
 
