@@ -2,3 +2,5 @@
 build/
 .DS_Store
 ._*
+demo/audio/
+demo/.frames/

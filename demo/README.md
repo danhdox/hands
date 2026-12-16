@@ -29,6 +29,16 @@ python3 sound2.py score2.wav
 ffmpeg -i hands-launch.mp4 -i score2.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest hands-launch-sound.mp4
 ```
 
+## `film4.html`: talk over it, any agent (15.5 s, dark)
+The premium cut, set on a dark stage with real-scale UI, depth of field and a slow camera. You ask for Lucia's at 7. Claude picks 7:00 and starts typing a note, and you talk over it with "no, make it 8.". When you let go, its pointer stops. It switches to 8:00, asks before reserving, and adds the booking to Calendar after your "yes". Then five assistants connected over MCP work at once, each with its own pointer, until esc, esc stops them. Every on-screen state follows what the app does; the film's own captions are the big words, "Planning while you talk" and "Any agent."
+
+`sound4.py` mixes the score from Epidemic Sound recordings: *Theories* by Out To The World, plus recorded mouse and key sounds and designed whooshes and hits. They aren't in the repo; the file lists what to download into `audio/es/`.
+```bash
+FRAMEDIR=.frames SUB=3 nice -n 19 node render.js . film4.html hands-anyagent.mp4 15.5 1920 1080 30
+python3 sound4.py score4.wav
+ffmpeg -i hands-anyagent.mp4 -i score4.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k -shortest hands-anyagent-sound.mp4
+```
+
 ## `film3.html`: talk over it (15 s)
 Shows talking over a working agent. You ask for Lucia's at 7. Claude picks 7:00 and heads for Reserve. You say "no, make it 8", the beat drops out and your words land as hits, and the pointer stops. It changes course, books 8:00 and adds it to Calendar. Then three agents are working, you press esc twice, and they all stop. `sound3.py` scores it on the same 120 bpm grid.
 ```bash
