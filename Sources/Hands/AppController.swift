@@ -147,7 +147,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.targetApp = NSWorkspace.shared.frontmostApplication
                 self.listening = true
                 self.draftsThisTurn = 0
-                if Config.backend == .claude, Config.planWhileTalking { let b = Brain(); b.warm(); self.warmBrain = b }
+                if Config.planWhileTalking { let b = Brain(); b.warm(); self.warmBrain = b }
                 for n in 1...words.count {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 * Double(n)) { [weak self] in
                         self?.wordsChanged(words.prefix(n).joined(separator: " "))
@@ -439,7 +439,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             listening = true
             dropDraft()
             draftsThisTurn = 0
-            if Config.backend == .claude, Config.planWhileTalking {
+            if Config.planWhileTalking {
                 let brain = Brain()
                 brain.warm()
                 warmBrain = brain
@@ -494,7 +494,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// After the words stop changing for a moment, plan the first step from them (at most 3 times per turn).
     private func wordsChanged(_ text: String) {
         settle?.cancel()
-        guard Config.backend == .claude, Config.planWhileTalking else { return }
+        guard Config.planWhileTalking else { return }
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.listening else { return }
             self.planAhead(text)
@@ -505,7 +505,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Plans the first step from these words (at most 3 times per turn), unless it already is.
     private func planAhead(_ text: String) {
-        guard Config.backend == .claude, Config.planWhileTalking else { return }
+        guard Config.planWhileTalking else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard words.split(separator: " ").count >= 3, draftsThisTurn < 3, wouldStartNewAgent(words),
               !(draft?.preparedWords.map { Agent.sameWords($0, words) } ?? false) else { return }

@@ -93,7 +93,7 @@ enum Config {
 
     /// Live Codex models read from `~/.codex/config.toml` and `~/.codex/models_cache.json`.
     static var codexPresets: [ModelPreset] {
-        var out: [ModelPreset] = [ModelPreset(backend: .codex, model: "", label: "Default (from ~/.codex/config.toml)")]
+        var out: [ModelPreset] = [ModelPreset(backend: .codex, model: "", label: "Default (Codex picks)")]
         var seen: Set<String> = [""]
         let home = NSHomeDirectory()
         // Include the configured default model explicitly if present in ~/.codex/config.toml.
@@ -187,7 +187,7 @@ enum Config {
     /// Most act-then-look rounds for one request, so a confused run can't go on forever.
     static let maxActSteps = 8
 
-    /// Plan the first step from the words so far while the user is still talking (Claude only).
+    /// Plan the first step from the words so far while the user is still talking (every assistant).
     static var planWhileTalking: Bool {
         get { d.object(forKey: "planWhileTalking") as? Bool ?? true }
         set { d.set(newValue, forKey: "planWhileTalking") }

@@ -37,7 +37,8 @@ struct Situation {
 /// or an OpenAI-compatible HTTP API). One Brain per agent.
 final class Brain {
     private var process: Process?
-    private var claude: ClaudeStream?
+    private var claude: ClaudeStream?        // Claude Code or Antigravity, kept running for the task
+    private var codex: CodexServer?
     private var session: String?
     private var apiMessages: [[String: Any]] = []
     private let lock = NSLock()
@@ -48,6 +49,7 @@ final class Brain {
             process = nil
             claude?.close()   // fails the step in flight; the next ask resumes the same conversation
             claude = nil
+            codex?.interrupt()   // Codex keeps running; only the step in flight stops
         }
     }
 
@@ -142,7 +144,7 @@ final class Brain {
 
     @MainActor func ask(question: String, shot: Shot?, elements: [AXItem], situation: Situation) async throws -> Reply {
         let prompt = Brain.buildPrompt(question: question, shot: shot, elements: elements, situation: situation,
-                                       firstStep: session == nil && apiMessages.isEmpty, imageAttached: Config.backend == .claude)
+                                       firstStep: session == nil && apiMessages.isEmpty, imageAttached: [.claude, .codex, .customAPI].contains(Config.backend))
         switch Config.backend {
         case .claude:
             return try await askClaude(prompt: prompt, shot: shot)
@@ -177,6 +179,22 @@ final class Brain {
         }
     }
 
+    private func agyStream() throws -> ClaudeStream {
+        guard let agy = Config.executablePath(named: "agy") else { throw HandsError.message("Antigravity CLI (agy) was not found.") }
+        return lock.withLock { () -> ClaudeStream in
+            if let s = claude, s.isRunning { return s }
+            var args = ["--input-format", "stream-json", "--output-format", "stream-json",
+                        "--json-schema", Brain.schema, "--disable-slash-commands"]
+            if !Config.model.isEmpty { args += ["--model", Config.model] }
+            if let session { args += ["--conversation", session] }
+            args.append("-p=")   // print mode, with the turns coming in on stdin
+            let s = ClaudeStream(executable: agy, args: args, env: Brain.childEnvironment(), name: "Antigravity",
+                                 resultMarker: "\"event\":\"result\"")
+            claude = s
+            return s
+        }
+    }
+
     /// Claude Code stays running for the whole task: each step is one message on its input, with the
     /// screenshot attached, so there's no process start or screenshot file read per step
     /// (about 2.5x faster per step than a fresh `claude -p` each time).
@@ -201,13 +219,21 @@ final class Brain {
 
     /// Starts Claude Code ahead of the first question, so it's ready when the user stops talking.
     @MainActor func warm() {
-        guard Config.backend == .claude else { return }
-        _ = claudeStream()
+        switch Config.backend {
+        case .claude: _ = claudeStream()
+        case .agy: _ = try? agyStream()
+        case .codex:
+            guard let server = try? codexServer() else { return }
+            let instructions = Brain.systemPrompt + Brain.toolFreeNote
+            Task { try? await server.open(instructions: instructions, resume: nil) }
+        case .customAPI: Brain.warmLocalModel()
+        case .gemini: break
+        }
     }
 
     /// Ends the running Claude Code process (the conversation can still resume later).
     func close() {
-        lock.withLock { claude?.close(); claude = nil }
+        lock.withLock { claude?.close(); claude = nil; codex?.close(); codex = nil }
     }
 
     static func childEnvironment() -> [String: String] {
@@ -217,69 +243,82 @@ final class Brain {
         return env
     }
 
+    /// Antigravity stays running for the task too (its stream-json input). It takes text only, so it
+    /// reads the screenshot from the file path in the prompt.
     @MainActor private func askAgy(prompt: String) async throws -> Reply {
-        guard let agy = Config.executablePath(named: "agy") else {
-            throw HandsError.message("Antigravity CLI (agy) was not found.")
+        let stream = try agyStream()
+        let first = session == nil && !stream.primed
+        stream.primed = true
+        let text = first ? "\(Brain.systemPrompt)\n\n\(prompt)" : prompt
+        let lines = try await stream.send(["event": "user", "message": ["role": "user", "content": [["type": "text", "text": text]]]])
+        let reply: Reply, sessionID: String?
+        do { (reply, sessionID) = try Brain.parseStreamJSON(Data(lines.joined(separator: "\n").utf8), assistantName: "Antigravity") }
+        catch {
+            let why = stream.stderrTail()
+            throw why.isEmpty ? error : HandsError.message("Antigravity: \(why.prefix(200))")
         }
-        let fullPrompt = session == nil ? "\(Brain.systemPrompt)\n\n\(prompt)" : prompt
-        var args = [
-            "-p", fullPrompt,
-            "--output-format", "stream-json",
-            "--json-schema", Brain.schema,
-            "--disable-slash-commands",
-        ]
-        if !Config.model.isEmpty { args += ["--model", Config.model] }
-        if let session { args += ["--conversation", session] }
-
-        let (output, errData, _) = try await runProcess(executable: agy, args: args, name: "Antigravity")
-        if let (reply, sessionID) = try? Brain.parseStreamJSON(output, assistantName: "Antigravity") {
-            if let sessionID { session = sessionID }
-            return reply
-        }
-        let raw = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if let reply = Brain.decodeLoose(raw) { return reply }
-        let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        throw HandsError.message(raw.isEmpty ? (errText.isEmpty ? "Antigravity returned no answer." : errText) : raw)
+        if let sessionID { session = sessionID }
+        return reply
     }
 
+    private func codexServer() throws -> CodexServer {
+        guard let codex = Config.executablePath(named: "codex") else { throw HandsError.message("Codex CLI was not found.") }
+        return lock.withLock { () -> CodexServer in
+            if let s = self.codex, s.isRunning { return s }
+            let s = CodexServer(executable: codex, model: Config.model, env: Brain.childEnvironment())
+            self.codex = s
+            return s
+        }
+    }
+
+    /// Codex stays running for the task (`codex app-server`), one turn per step, screenshot attached.
     @MainActor private func askCodex(prompt: String, shot: Shot?) async throws -> Reply {
-        guard let codex = Config.executablePath(named: "codex") else {
-            throw HandsError.message("Codex CLI was not found.")
+        let server = try codexServer()
+        try await server.open(instructions: Brain.systemPrompt + Brain.toolFreeNote, resume: session)
+        session = server.threadID
+        let message: String
+        do { message = try await server.turn(text: prompt, image: shot?.url, schema: Brain.strictSchema) }
+        catch {
+            let why = server.stderrTail()
+            NSLog("Hands: Codex step failed: %@ (%@)", error.localizedDescription, why)
+            throw error
         }
-        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("hands-codex-\(UUID().uuidString).txt")
-        defer { try? FileManager.default.removeItem(at: outURL) }
-
-        let schemaPrompt = """
-        \(session == nil ? Brain.systemPrompt + "\n\n" : "")\(prompt)
-
-        Respond ONLY with a valid JSON object matching this schema (no markdown fences, no extra text):
-        \(Brain.schema)
-        """
-        var args = ["exec"]
-        if session != nil {
-            args += ["resume", "--skip-git-repo-check", "--json", "-o", outURL.path]
-        } else {
-            args += ["--skip-git-repo-check", "-s", "read-only", "--json", "-o", outURL.path]
-        }
-        if !Config.model.isEmpty, Config.model != "default" { args += ["-m", Config.model] }
-        if let shot { args += ["-i", shot.url.path] }
-        if let session { args.append(session) }
-        args.append(schemaPrompt)
-
-        let (output, errData, status) = try await runProcess(executable: codex, args: args, name: "Codex")
-        let events = String(decoding: output, as: UTF8.self)
-        for line in events.split(separator: "\n") {
-            if let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-               let tid = obj["thread_id"] as? String {
-                session = tid
-            }
-        }
-        let message = (try? String(contentsOf: outURL, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if let reply = Brain.decodeLoose(message) { return reply }
-        if !message.isEmpty { return Reply(say: message, marks: []) }
-        let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        throw HandsError.message(status != 0 && !errText.isEmpty ? errText : "Codex returned no answer.")
+        let plain = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !plain.isEmpty { return Reply(say: plain, marks: []) }
+        throw HandsError.message("Codex returned no answer.")
     }
+
+    /// For assistants that come with their own tools: Hands does the acting.
+    static let toolFreeNote = "\n- Never call tools or run commands yourself: look at the attached screenshot and the element list, and reply with the JSON only. Hands carries out your actions."
+
+    /// Hands' reply schema in the strict form OpenAI's structured outputs need: every key required,
+    /// optional ones nullable.
+    static let strictSchema: Any = {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(schema.utf8)) else { return [:] as [String: Any] }
+        func strict(_ node: Any) -> Any {
+            guard var o = node as? [String: Any] else { return node }
+            if let props = o["properties"] as? [String: Any] {
+                let required = Set(o["required"] as? [String] ?? [])
+                var out: [String: Any] = [:]
+                for (k, v) in props {
+                    var p = strict(v) as? [String: Any] ?? [:]
+                    if !required.contains(k) {
+                        if let t = p["type"] as? String { p["type"] = [t, "null"] }
+                        if var e = p["enum"] as? [Any] { e.append(NSNull()); p["enum"] = e }
+                    }
+                    out[k] = p
+                }
+                o["properties"] = out
+                o["required"] = Array(props.keys).sorted()
+                o["additionalProperties"] = false
+            }
+            if let items = o["items"] { o["items"] = strict(items) }
+            o.removeValue(forKey: "maxItems")
+            return o
+        }
+        return strict(obj)
+    }()
 
     @MainActor private func askGemini(prompt: String) async throws -> Reply {
         guard let gemini = Config.executablePath(named: "gemini") else {
@@ -321,11 +360,20 @@ final class Brain {
         if apiMessages.isEmpty {
             apiMessages.append([
                 "role": "system",
-                "content": "\(Brain.systemPrompt)\n\nRespond ONLY with a valid JSON object matching this schema:\n\(Brain.schema)",
+                "content": "\(Brain.systemPrompt)\n\nRespond ONLY with one JSON object (your answer, not a schema), for example {\"say\":\"Opening Calculator.\",\"marks\":[],\"actions\":[{\"type\":\"open_app\",\"text\":\"Calculator\"}],\"done\":false}. The fields follow this schema:\n\(Brain.schema)",
             ])
         }
-        var userContent: [[String: Any]] = [["type": "text", "text": prompt]]
-        if let shot, let imgData = try? Data(contentsOf: shot.url) {
+        // Only the newest screenshot is sent; older ones become a note, so each request stays small.
+        for i in apiMessages.indices where apiMessages[i]["role"] as? String == "user" {
+            if let parts = apiMessages[i]["content"] as? [[String: Any]], parts.contains(where: { $0["type"] as? String == "image_url" }) {
+                apiMessages[i]["content"] = parts.filter { $0["type"] as? String != "image_url" } + [["type": "text", "text": "(earlier screenshot omitted)"]]
+            }
+        }
+        let model = Config.customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seesImages = !Brain.textOnlyModels.contains(model)
+        var userContent: [[String: Any]] = [["type": "text", "text": seesImages ? prompt
+            : prompt + "\n(This model can't take images, so there is no screenshot: work from the element list.)"]]
+        if seesImages, let shot, let imgData = try? Data(contentsOf: shot.url) {
             userContent.append([
                 "type": "image_url",
                 "image_url": ["url": "data:image/jpeg;base64,\(imgData.base64EncodedString())"],
@@ -339,17 +387,36 @@ final class Brain {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let key = Config.customAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        let model = Config.customModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model.isEmpty ? "llama3.2-vision" : model,
             "messages": apiMessages,
-            "response_format": ["type": "json_object"],
+            // Structured output where the server has it (OpenAI, xAI, Ollama); plain JSON mode where it doesn't.
+            "response_format": Brain.plainJSONModels.contains(model) ? ["type": "json_object"] as [String: Any]
+                : ["type": "json_schema", "json_schema": ["name": "hands_reply", "strict": true, "schema": Brain.strictSchema]],
         ]
+        if Brain.isLocal(url) {
+            // A model on this Mac: no long thinking per step (about 20x faster with the same answers), kept loaded.
+            body["reasoning_effort"] = "none"
+            body["keep_alive"] = "30m"
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
             let msg = String(decoding: data, as: UTF8.self)
+            // A server without structured output: plain JSON mode from now on, and ask again.
+            if !Brain.plainJSONModels.contains(model), http.statusCode == 400,
+               msg.range(of: "response_format|json_schema|structured", options: [.regularExpression, .caseInsensitive]) != nil {
+                Brain.plainJSONModels.insert(model)
+                apiMessages.removeLast()
+                return try await askCustomAPI(prompt: prompt, shot: shot)
+            }
+            // A text-only model: remember it, drop the screenshot and ask again.
+            if seesImages, http.statusCode == 400, msg.range(of: "multimodal|image|vision", options: [.regularExpression, .caseInsensitive]) != nil {
+                Brain.textOnlyModels.insert(model)
+                apiMessages.removeLast()
+                return try await askCustomAPI(prompt: prompt, shot: nil)
+            }
             throw HandsError.message("API error \(http.statusCode): \(msg.prefix(180))")
         }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -361,6 +428,26 @@ final class Brain {
         apiMessages.append(["role": "assistant", "content": content])
         if let reply = Brain.decodeLoose(content) { return reply }
         return Reply(say: content.trimmingCharacters(in: .whitespacesAndNewlines), marks: [])
+    }
+
+    /// Models that turned down a screenshot; they get the element list only.
+    @MainActor static var textOnlyModels: Set<String> = []
+    /// Models whose server turned down a JSON schema; they get plain JSON mode.
+    @MainActor static var plainJSONModels: Set<String> = []
+
+    static func isLocal(_ url: URL) -> Bool { ["127.0.0.1", "localhost", "::1"].contains(url.host ?? "") }
+
+    /// Loads a local model into memory while the user is still talking.
+    private static func warmLocalModel() {
+        guard let url = URL(string: Config.customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)), isLocal(url) else { return }
+        var req = URLRequest(url: url.absoluteString.hasSuffix("/chat/completions") ? url : url.appendingPathComponent("chat/completions"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let model = Config.customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "model": model.isEmpty ? "llama3.2-vision" : model, "max_tokens": 1, "keep_alive": "30m", "reasoning_effort": "none",
+            "messages": [["role": "user", "content": "hi"]]])
+        URLSession.shared.dataTask(with: req).resume()
     }
 
     private func runProcess(executable: String, args: [String], name: String) async throws -> (Data, Data, Int32) {
@@ -416,6 +503,12 @@ final class Brain {
             objs.append(obj)
             if let s = (obj["session_id"] as? String) ?? (obj["conversation_id"] as? String) { sessionID = s }
             if obj["type"] as? String == "result" { result = obj }
+            // Antigravity: {"event":"result","result":{"conversation_id","status","response","error"}}
+            if obj["event"] as? String == "result", let r = obj["result"] as? [String: Any] {
+                if let s = r["conversation_id"] as? String { sessionID = s }
+                let failed = (r["status"] as? String).map { $0 != "SUCCESS" } ?? false
+                result = ["result": (failed ? r["error"] as? String : r["response"] as? String) ?? "", "is_error": failed]
+            }
         }
         guard let result else {
             for obj in objs.reversed() {
@@ -462,8 +555,15 @@ final class ClaudeStream: @unchecked Sendable {
     private var errTail: [String] = []
     private var closed = false
     private var idle: DispatchWorkItem?
+    private let name: String
+    private let resultMarker: String
+    /// The system prompt has gone in (for assistants that take it as the first message).
+    var primed = false
 
-    init(executable: String, args: [String], env: [String: String]) {
+    init(executable: String, args: [String], env: [String: String], name: String = "Claude Code",
+         resultMarker: String = "\"type\":\"result\"") {
+        self.name = name
+        self.resultMarker = resultMarker
         signal(SIGPIPE, SIG_IGN)   // a write to a Claude Code that just quit must fail, not end Hands
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = args
@@ -512,7 +612,7 @@ final class ClaudeStream: @unchecked Sendable {
     func stderrTail() -> String { lock.withLock { errTail.joined(separator: " ") } }
 
     func send(_ message: [String: Any], timeout: TimeInterval = 120) async throws -> [String] {
-        guard isRunning else { throw HandsError.message("Couldn't start Claude Code at \(proc.executableURL?.path ?? "claude").") }
+        guard isRunning else { throw HandsError.message("Couldn't start \(name) at \(proc.executableURL?.path ?? "?").") }
         let data = try JSONSerialization.data(withJSONObject: message) + Data([0x0A])
         return try await withCheckedThrowingContinuation { c in
             lock.withLock {
@@ -532,7 +632,7 @@ final class ClaudeStream: @unchecked Sendable {
         var done: (CheckedContinuation<[String], Error>, [String])?
         lock.withLock {
             buffer.append(line)
-            if line.contains("\"type\":\"result\""), let w = waiter {
+            if line.contains(resultMarker), let w = waiter {
                 done = (w, buffer)
                 waiter = nil
                 buffer = []

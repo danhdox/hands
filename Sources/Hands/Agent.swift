@@ -55,6 +55,18 @@ final class Agent: ObservableObject, Identifiable {
         teaching = Agent.isTeach(task)
     }
 
+    /// Everything the user said to this agent: the task and any changes of course or answers.
+    private var userWords: String { ([task] + said).joined(separator: " ") }
+    private var said: [String] = []
+
+    /// The user's own words ask to send, post or delete something. Only then may a countdown stand in
+    /// for asking first (a model can't grant itself that by filling in `countdown`).
+    static func asksToSendOrDelete(_ words: String) -> Bool {
+        let t = words.lowercased()
+        return ["send", "post", "reply", "email", "message", "text ", "tweet", "publish", "share",
+                "delete", "remove", "trash", "bin", "erase", "clear out", "get rid of"].contains { t.contains($0) }
+    }
+
     /// "teach me…", "show me how…", "walk me through…": the user wants to do it themselves.
     static func isTeach(_ text: String) -> Bool {
         let t = text.lowercased()
@@ -87,9 +99,12 @@ final class Agent: ObservableObject, Identifiable {
         headDone = false
         head = Task { [weak self] in
             guard let self else { throw CancellationError() }
+            let t0 = Date()
             let (window, shot, items, situation) = try await self.observe()
+            let t1 = Date()
             let reply = try await self.brain.ask(question: "The user said (speech transcript, may have errors): \(words)",
                                                  shot: shot, elements: items, situation: situation)
+            NSLog("Hands #%d timing (planned ahead): look %.2fs, think %.2fs (%@)", self.id, t1.timeIntervalSince(t0), Date().timeIntervalSince(t1), Config.backend.rawValue)
             self.headDone = true
             return Head(window: window, shot: shot, items: items, reply: reply)
         }
@@ -136,6 +151,7 @@ final class Agent: ObservableObject, Identifiable {
 
     /// The user's answer to this agent's question; continues the same conversation.
     func answer(_ text: String) {
+        said.append(text)
         History.shared.add(.user, text, agent: id)
         run("The user replied: \(text)")
     }
@@ -151,6 +167,7 @@ final class Agent: ObservableObject, Identifiable {
     /// The user talked over a working agent: drop the step in flight and re-plan with their words,
     /// in the same conversation.
     func steer(_ text: String) {
+        said.append(text)
         History.shared.add(.user, text, agent: id)
         job?.cancel()
         brain.cancel()
@@ -217,8 +234,11 @@ final class Agent: ObservableObject, Identifiable {
                     (window, shot, items, reply) = (h.window, h.shot, h.items, h.reply)
                 } else {
                     let situation: Situation
+                    let t0 = Date()
                     (window, shot, items, situation) = try await observe()
+                    let t1 = Date()
                     reply = try await brain.ask(question: prompt, shot: shot, elements: items, situation: situation)
+                    NSLog("Hands #%d timing: look %.2fs, think %.2fs (%@)", id, t1.timeIntervalSince(t0), Date().timeIntervalSince(t1), Config.backend.rawValue)
                 }
                 try Task.checkCancellation()
                 NSLog("Hands #%d step %d: %@ actions=%d done=%@ countdown=%@ teach=%@", id, step, reply.say, reply.actions?.count ?? 0,
@@ -235,7 +255,9 @@ final class Agent: ObservableObject, Identifiable {
                     onReport?(self, q, marks, .question)
                     return
                 }
-                if reply.teach == true { teaching = true }
+                // Teaching (from the user's words, or the model's when it gives no actions: strict schemas make
+                // weaker models fill in every field).
+                if reply.teach == true, Agent.isTeach(userWords) || (reply.actions ?? []).isEmpty { teaching = true }
                 if teaching {
                     // The user does each step: point at it, wait for their own click there, then look again.
                     guard reply.done != true, let target = marks.first(where: { $0.kind != .note }) else {
@@ -279,7 +301,8 @@ final class Agent: ObservableObject, Identifiable {
                 phase = .working
                 status = reply.say
                 cursor.say(reply.say)
-                if let label = reply.countdown?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                if let label = reply.countdown?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty,
+                   Agent.asksToSendOrDelete(userWords) {
                     // A send or delete the user asked for: a few seconds on screen to stop it, then it happens.
                     try await countdown(label, near: marks.first?.anchor ?? ActionFeedback.windowAnchor(ctx))
                     actions = actions.map { var a = $0; a.confirmed = true; return a }

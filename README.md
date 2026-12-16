@@ -54,13 +54,22 @@ On first use, grant **Microphone**, **Speech Recognition**, **Screen & System Au
 
 The menu's **Model** item switches what thinks for Hands:
 
-| Assistant | Needs |
-|---|---|
-| Claude (Sonnet, Opus, Haiku) | `claude` signed in |
-| Antigravity | the `agy` command-line tool |
-| Codex | the `codex` command-line tool, signed in |
-| Gemini | the `gemini` command-line tool, signed in |
-| Custom API | an OpenAI-style chat-completions address that accepts images, such as Ollama at `http://127.0.0.1:11434/v1/chat/completions` |
+| Assistant | Needs | How it runs |
+|---|---|---|
+| Claude (Sonnet, Opus, Haiku) | `claude` signed in | Kept running for the task, screenshot attached |
+| Codex | the `codex` command-line tool, signed in | Kept running for the task (`codex app-server`), screenshot attached. It runs with Hands' own Codex settings, so your MCP servers, plugins and hooks don't load for it |
+| Antigravity | the `agy` command-line tool | Kept running for the task; it reads the screenshot from a file |
+| Gemini | the `gemini` command-line tool, signed in | A fresh run per step |
+| Custom API | an OpenAI-style chat-completions address, such as Ollama at `http://127.0.0.1:11434/v1/chat/completions`, OpenAI, or xAI for Grok | One request per step with the newest screenshot. Models on this Mac skip long thinking and stay loaded; text-only models get the element list instead of a screenshot |
+
+Every assistant plans while you talk and can be talked over mid-task. Step times measured on this Mac on the same Calculator task (thinking time per step):
+
+| Assistant | First step | Later steps |
+|---|---|---|
+| Claude Sonnet | 3.7–4 s | 1.9–2.1 s |
+| Codex (gpt-5.6-luna) | 5.3–7.5 s | 3.4–5 s |
+| Antigravity (Gemini 4 Hydrogen Low) | 9–12 s | 9–12 s |
+| Ollama qwen3:4b, text only | 15–17 s | not measured |
 
 Hands looks for each tool in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. A custom API key is kept in your login Keychain. The agent's pointer wears the colour and mark of the assistant you chose.
 
@@ -117,7 +126,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 - **Some menu commands only work with the app in front.** Hands turns shortcuts into their menu items, and does close, minimise, zoom and full screen with the window's own controls. A command the app greys out in the background (Save, for example) is reported as not done, never claimed.
 - **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. Sliders are set through accessibility instead. **Hover** isn't supported.
 - **Clicks and scrolls are checked.** Hands hovers and clicks like a mouse, scrolls with wheel clicks, then with the scroll bar, then trackpad-style, and compares the window before and after. It says so when nothing changed.
-- **Each step takes a second or two with Claude.** Claude Code stays running for the whole task and gets each screenshot attached, rather than starting again for every step. Other assistants still start a fresh run per step, which takes a few seconds. While you're still talking, Hands starts Claude Code and plans the first step from the words so far, so the first action comes about 2 seconds sooner after you let go (turn off with `defaults write com.andrewdo.hands planWhileTalking -bool false`).
+- **Steps take a second or two with Claude, a few seconds with Codex, longer with others** (see Choose the assistant). Claude Code, Codex and Antigravity stay running for the whole task rather than starting again for every step; Gemini still starts a fresh run per step. While you're still talking, Hands starts the assistant and plans the first step from the words so far, so the first action comes sooner after you let go (turn off with `defaults write com.andrewdo.hands planWhileTalking -bool false`).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
 
