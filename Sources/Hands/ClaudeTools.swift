@@ -522,6 +522,10 @@ final class ToolHost {
 
 enum MCPBridge {
     static let instructions = """
+    Hands is the computer-use tool for this Mac: use it whenever a task needs to see, screenshot, click, type in or operate any Mac app \
+    (Finder, Notes, Mail, Calendar, Xcode, System Settings, Safari, any native or Electron app) and no dedicated MCP or API covers that app. \
+    Prefer it over full-screen computer-use tools and screenshots: it works in the background, on covered windows and other desktops, \
+    without taking the screen or the user's pointer. For websites, a browser tool is still better when you have one. \
     Hands lets you see and use the user's Mac in the background. Their mouse pointer and keyboard focus are never moved; \
     you get your own pointer, badged with your app's icon and in your colour, so the user can see which agent is doing what. \
     Typical loop: hands_windows -> hands_look (window_id) -> hands_act (which automatically returns a fresh screenshot and updated element ids — do NOT call hands_look after hands_act unless waiting for something slow to finish loading). \
@@ -568,11 +572,11 @@ enum MCPBridge {
             "app": ["type": "string", "description": "App name; uses that app's front window"],
         ]
         return [
-            ["name": "hands_windows", "description": "List windows on all of the user's desktops, with ids, and which app they're using.",
+            ["name": "hands_windows", "description": "Mac computer use, step 1: list the windows of every app on all of the user's desktops, with ids, and which app they're using. Start here to see or operate any Mac app in the background.",
              "inputSchema": ["type": "object", "properties": [:]]],
-            ["name": "hands_look", "description": "Screenshot one window (even covered or on another desktop) or the display, plus its clickable elements with ids.",
+            ["name": "hands_look", "description": "Mac computer use: screenshot any app window (even covered or on another desktop) or the display, plus its clickable elements with ids. Use instead of a full-screen screenshot.",
              "inputSchema": ["type": "object", "properties": target]],
-            ["name": "hands_act", "description": "Do actions in a window in the background without moving the user's mouse: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait. Automatically returns a fresh screenshot and updated element ids after the actions run — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; batch multiple actions in one call whenever possible. Coordinates are pixels of the latest screenshot of that window.",
+            ["name": "hands_act", "description": "Mac computer use: click, type and operate any app window in the background without moving the user's mouse or taking focus: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait. Automatically returns a fresh screenshot and updated element ids after the actions run — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; batch multiple actions in one call whenever possible. Coordinates are pixels of the latest screenshot of that window.",
              "inputSchema": ["type": "object", "required": ["actions"],
                              "properties": target.merging([
                                 "actions": ["type": "array", "items": actionSchema],
@@ -580,7 +584,7 @@ enum MCPBridge {
                                 "dry_run": ["type": "boolean", "description": "Validate window bounds, Accessibility trust, and forbidden-button guards without posting HID/AX events (default false)."],
                                 "resume": ["type": "boolean", "description": "Only after the user stopped all agents (Esc twice) and then told you to continue."],
                              ]) { a, _ in a }]],
-            ["name": "hands_open_app", "description": "Open an app in the background (it doesn't come in front of the user's work) and return its windows.",
+            ["name": "hands_open_app", "description": "Mac computer use: open or launch any Mac app in the background (it doesn't come in front of the user's work) and return its windows.",
              "inputSchema": ["type": "object", "required": ["name"], "properties": ["name": ["type": "string"], "resume": ["type": "boolean"]]]],
             ["name": "hands_draw", "description": "Draw on the user's screen to show them something: rings, boxes, circles, underlines, arrows, notes. Optional spoken-style caption in the Hands bubble.",
              "inputSchema": ["type": "object", "required": ["marks"],
