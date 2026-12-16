@@ -325,7 +325,8 @@ final class Agent: ObservableObject, Identifiable {
                     if action.type == "open_app" || action.type == "use_window" || pid != current.pid {
                         current = ActionContext(pid: pid ?? 0, windowID: windowID, shot: ctx.shot, items: [])
                     }
-                    try await Task.sleep(nanoseconds: 300_000_000)
+                    // Clicks already waited for the window to react; other actions get a short beat.
+                    try await Task.sleep(nanoseconds: action.type.contains("click") ? 60_000_000 : 150_000_000)
                 }
                 History.shared.add(.did, notes.joined(separator: ", "), agent: id)
                 if failed {
@@ -345,7 +346,7 @@ final class Agent: ObservableObject, Identifiable {
                     onReport?(self, reply.say, [], .finished)
                     return
                 }
-                try await Task.sleep(nanoseconds: 600_000_000)
+                try await settle()
                 prompt = "Done: \(notes.joined(separator: "; ")). Here is your window now. Continue the task, or set done if it's finished."
             }
             let msg = "I've stopped after \(Config.maxActSteps) rounds. Ask me to keep going if you want."
@@ -469,6 +470,26 @@ final class Agent: ObservableObject, Identifiable {
                 windowID = nil
             }
             return note
+        }
+    }
+
+    /// Waits for the agent's window to stop changing before the next look (a page loading, a sheet
+    /// sliding in), rather than a fixed pause: quick when the app is quick, patient when it isn't.
+    private func settle() async throws {
+        let t0 = Date()
+        defer { NSLog("Hands #%d settled in %.2fs", id, Date().timeIntervalSince(t0)) }
+        try await Task.sleep(nanoseconds: 120_000_000)
+        guard let id = currentWindow()?.id, var last = try? await ScreenGrabber.image(window: id) else {
+            try await Task.sleep(nanoseconds: 300_000_000)
+            return
+        }
+        let end = Date().addingTimeInterval(1.0)
+        while Date() < end {
+            try await Task.sleep(nanoseconds: 90_000_000)
+            guard let now = try? await ScreenGrabber.image(window: id) else { return }
+            let b = now.1
+            if ScreenGrabber.change(last, now, around: CGPoint(x: b.midX, y: b.midY), radius: max(b.width, b.height) / 2) <= 0.002 { return }
+            last = now
         }
     }
 

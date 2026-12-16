@@ -59,7 +59,17 @@ final class AgentPill {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
         if let f = screen?.visibleFrame {
             let w = max(160, size.width), h = max(36, size.height)
-            panel.setFrame(NSRect(x: f.midX - w / 2, y: f.maxY - h - 8, width: w, height: h), display: true)
+            let frame = NSRect(x: f.midX - w / 2, y: f.maxY - h - 8, width: w, height: h)
+            if panel.isVisible, frame != panel.frame {
+                // Grow and shrink smoothly as the agent's words change, rather than jumping.
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.22
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().setFrame(frame, display: true)
+                }
+            } else {
+                panel.setFrame(frame, display: true)
+            }
         }
         panel.orderFrontRegardless()
         // The glow wears the colour of the newest agent that is working.
@@ -86,6 +96,7 @@ private struct PillView: View {
             if model.agents.count > 1 {
                 Text("esc esc stops all")
                     .font(.system(size: 10, weight: .medium))
+                    .monospaced()
                     .foregroundStyle(.tertiary)
                     .padding(.trailing, 6)
             }
@@ -99,35 +110,53 @@ private struct PillView: View {
 private struct PillChip: View {
     @ObservedObject var agent: Agent
     let stop: (Agent) -> Void
+    @State private var pulse = false
 
     var body: some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(Color(nsColor: agent.color))
-                .frame(width: 8, height: 8)
-                .shadow(color: Color(nsColor: agent.color).opacity(0.8), radius: 4)
+        HStack(spacing: 8) {
+            // A live dot: it breathes while the agent thinks or works, and holds still when it waits.
+            ZStack {
+                Circle()
+                    .stroke(Color(nsColor: agent.color).opacity(busy ? 0.5 : 0), lineWidth: 1.5)
+                    .frame(width: 14, height: 14)
+                    .scaleEffect(pulse && busy ? 1.15 : 0.6)
+                    .opacity(pulse && busy ? 0 : 1)
+                Circle()
+                    .fill(Color(nsColor: agent.color))
+                    .frame(width: 7, height: 7)
+            }
+            .frame(width: 14, height: 14)
+            .onAppear { withAnimation(.easeOut(duration: 1.1).repeatForever(autoreverses: false)) { pulse = true } }
             Text(label)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
-                .frame(maxWidth: 220, alignment: .leading)
+                .truncationMode(.tail)
+                .frame(maxWidth: 260, alignment: .leading)
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.18), value: label)
             Button { stop(agent) } label: {
                 Image(systemName: "stop.fill")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(.secondary)
                     .frame(width: 18, height: 18)
                     .background(Circle().fill(.quaternary))
             }
             .buttonStyle(.plain)
             .help("Stop this agent")
         }
-        .padding(.leading, 10)
+        .padding(.leading, 8)
         .padding(.trailing, 4)
         .padding(.vertical, 4)
-        .background(Capsule().fill(Color(nsColor: agent.color).opacity(agent.countingDown ? 0.28 : 0.1)))
+        .background(Capsule().fill(Color(nsColor: agent.color).opacity(agent.countingDown ? 0.28 : 0.08)))
     }
 
+    private var busy: Bool { agent.phase == .thinking || agent.phase == .working }
+
+    /// What the agent is doing right now, in its own words; the task until it has said anything.
     private var label: String {
         if agent.countingDown || agent.phase == .waiting { return agent.status }
-        return agent.task
+        let s = agent.status.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty || s == "Thinking" ? agent.task : s
     }
 }
 

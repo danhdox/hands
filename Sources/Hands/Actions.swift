@@ -801,6 +801,17 @@ enum ActionRunner {
             let b = after.1
             return ScreenGrabber.change(before, after, around: CGPoint(x: b.midX, y: b.midY), radius: max(b.width, b.height) / 2) > 0.002
         }
+
+        /// Looks every few frames until the window changes, for at most `seconds`. True as soon as it does.
+        func changes(near p: CGPoint?, within seconds: TimeInterval) async throws -> Bool {
+            guard before != nil else { try await Task.sleep(nanoseconds: UInt64(min(seconds, 0.3) * 1e9)); return true }
+            let end = Date().addingTimeInterval(seconds)
+            repeat {
+                try await Task.sleep(nanoseconds: 50_000_000)
+                if await changed(near: p) { return true }
+            } while Date() < end
+            return false
+        }
     }
 
     /// Exact button labels that publish, send, delete, discard, or spend money — blocked unless `confirmed == true`.
@@ -827,14 +838,15 @@ enum ActionRunner {
 
     /// Checks whether a button label (from AX or on-device Vision OCR of the live window within a
     /// forbidden-zone margin around `point`) is a protected publish/send/delete/discard/pay action.
-    static func dangerousClickLabel(item: AXItem?, at point: CGPoint?, ctx: ActionContext) async -> String? {
+    static func dangerousClickLabel(item: AXItem?, at point: CGPoint?, ctx: ActionContext, image: (CGImage, CGRect)? = nil) async -> String? {
         let blocked = blockedExactLabels
         if let title = item?.title.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             if blocked.contains(title.lowercased()) { return title }
         }
-        guard let point, let wid = ctx.windowID,
-              let (img, bounds) = try? await ScreenGrabber.image(window: wid),
-              bounds.width > 0, bounds.height > 0 else { return nil }
+        guard let point, let wid = ctx.windowID else { return nil }
+        var shot = image
+        if shot == nil { shot = try? await ScreenGrabber.image(window: wid) }
+        guard let (img, bounds) = shot, bounds.width > 0, bounds.height > 0 else { return nil }
         let sx = CGFloat(img.width) / bounds.width
         let sy = CGFloat(img.height) / bounds.height
         let px = (point.x - bounds.minX) * sx
@@ -860,7 +872,17 @@ enum ActionRunner {
     /// reports at that spot. Some clicks change nothing visible, so that alone isn't an error.
     static func click(item: AXItem?, at point: CGPoint?, name: String, confirmed: Bool = false, ctx: ActionContext) async throws -> String {
         guard item != nil || point != nil else { throw HandsError.message("I didn't know where to click.") }
-        if !confirmed, let blocked = await dangerousClickLabel(item: item, at: point, ctx: ctx) {
+        // For a mouse click, hover first and let any hover highlight settle, so it isn't mistaken for the
+        // click working. (An element pressed directly needs no hover.) One capture then serves both the
+        // safety check and the before/after watch.
+        let hid = isContinuity(ctx.pid)
+        let t0 = Date()
+        var base: (CGImage, CGRect)?
+        if !hid {
+            if let point, item == nil { hover(point, ctx: ctx); try await Task.sleep(nanoseconds: 120_000_000) }
+            base = try? await ScreenGrabber.image(window: ctx.windowID ?? 0)
+        }
+        if !confirmed, let blocked = await dangerousClickLabel(item: item, at: point, ctx: ctx, image: base) {
             throw HandsError.message("BLOCKED: refused to click \"\(blocked)\" without explicit confirmation.")
         }
         // Fast path for iPhone Mirroring: iOS has no hover state or AX elements, so skip the ~2s hover/Watch/AX fallback loop.
@@ -868,42 +890,48 @@ enum ActionRunner {
             try postClick(at: point, count: 1, right: false, ctx: ctx)
             return "clicked \(name)"
         }
-        // Hover first and let any hover highlight settle, so it isn't mistaken for the click working.
-        if let point { hover(point, ctx: ctx); try await Task.sleep(nanoseconds: 150_000_000) }
-        let watch = await Watch.start(ctx)
+        var watch = Watch(before: base, windowID: ctx.windowID ?? 0)
+        let t1 = Date()
+        defer { NSLog("Hands click %@: ready %.2fs, reacted %.2fs", name, t1.timeIntervalSince(t0), Date().timeIntervalSince(t1)) }
         if let item, press(item) {
-            // Give a slow reaction (a page loading, a sheet opening) time to show before clicking again,
-            // so a button that did work is never pressed twice.
-            for wait in [300_000_000, 600_000_000] as [UInt64] {
-                try await Task.sleep(nanoseconds: wait)
-                if await watch.changed(near: point) { return "clicked \(name)" }
-            }
+            // Most apps react within a frame or two, so look often and return as soon as the window changes.
+            // A slow reaction (a page loading, a sheet opening) still gets the full wait before clicking
+            // again, so a button that did work is never pressed twice.
+            if try await watch.changes(near: point, within: 0.9) { return "clicked \(name)" }
         }
         guard let point else { return "clicked \(name) (nothing on screen changed)" }
+        if item != nil {
+            // The press changed nothing, so use the mouse: hover, and start the watch again after its highlight.
+            hover(point, ctx: ctx)
+            try await Task.sleep(nanoseconds: 120_000_000)
+            watch = await Watch.start(ctx)
+        }
+        // The control the agent saw there on its last look. Pressing it directly works in the background
+        // in apps that ignore background mouse clicks, so try that before the mouse click.
+        let pressable: Set<String> = ["Button", "Link", "CheckBox", "RadioButton", "MenuItem", "MenuButton",
+                                      "PopUpButton", "Cell", "Row", "OutlineRow", "Tab", "DisclosureTriangle", "Incrementor"]
+        let seen = item != nil ? nil : ctx.items.filter { $0.frame.contains(point) && pressable.contains($0.role) }
+            .min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+        var pressed: [AXUIElement] = []
+        if let seen, ["Button", "Link", "MenuItem", "Tab"].contains(seen.role), press(seen.element, role: seen.role) {
+            pressed.append(seen.element)
+            if try await watch.changes(near: point, within: 0.6) { return "clicked \(name)" }
+        }
         try postClick(at: point, count: 1, right: false, ctx: ctx)
-        try await Task.sleep(nanoseconds: 300_000_000)
-        if await watch.changed(near: point) { return "clicked \(name)" }
+        if try await watch.changes(near: point, within: 0.35) { return "clicked \(name)" }
         if item == nil {
             // The control the agent saw there on its last look, else whatever the app reports there now.
             // Apps can lag a moment behind a change (a button fading in after a scroll), so ask twice.
-            let pressable: Set<String> = ["Button", "Link", "CheckBox", "RadioButton", "MenuItem", "MenuButton",
-                                          "PopUpButton", "Cell", "Row", "OutlineRow", "Tab", "DisclosureTriangle", "Incrementor"]
-            let seen = ctx.items.filter { $0.frame.contains(point) && pressable.contains($0.role) }
-                .min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
             var tries: [() -> (AXUIElement, String)?] = []
             if let seen { tries.append { (seen.element, seen.role) } }
             tries.append { element(at: point, ctx: ctx) }
             tries.append { element(at: point, ctx: ctx).flatMap { pressable.contains($0.1) ? $0 : nil } }
-            var pressed: [AXUIElement] = []
             for (i, next) in tries.enumerated() {
                 if i == tries.count - 1 { try await Task.sleep(nanoseconds: 400_000_000) }
                 guard let (el, role) = next(), !pressed.contains(where: { CFEqual($0, el) }) else { continue }
                 pressed.append(el)
                 guard press(el, role: role) else { continue }
-                for wait in [300_000_000, 500_000_000] as [UInt64] {
-                    try await Task.sleep(nanoseconds: wait)
-                    if await watch.changed(near: point) { return "clicked \(name)" }
-                }
+                if try await watch.changes(near: point, within: 0.8) { return "clicked \(name)" }
             }
         }
         return "clicked \(name) (nothing on screen changed)"
