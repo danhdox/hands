@@ -17,6 +17,7 @@ final class CodexServer: @unchecked Sendable {
     private var turnText = ""
     private var turnError: String?
     private var turnID: String?
+    private var tap: ActionTap?               // gets the reply's text as Codex writes it
     private var dropped: Set<String> = []     // turns stopped by a change of course; their late events are ignored
     private var turnSerial = 0
     private(set) var threadID: String?
@@ -110,17 +111,18 @@ final class CodexServer: @unchecked Sendable {
     }
 
     /// One step: the prompt and screenshot in, the final message out.
-    func turn(text: String, image: URL?, schema: Any, timeout: TimeInterval = 120) async throws -> String {
+    func turn(text: String, image: URL?, schemaJSON: String, tap: ActionTap? = nil, timeout: TimeInterval = 120) async throws -> String {
         guard let thread = lock.withLock({ threadID }) else { throw HandsError.message("Codex isn't ready.") }
         var items: [[String: Any]] = []
         if let image { items.append(["type": "localImage", "path": image.path]) }
         items.append(["type": "text", "text": text])
-        let serial = lock.withLock { () -> Int in idle?.cancel(); turnText = ""; turnError = nil; turnID = nil; turnSerial += 1; return turnSerial }
+        let serial = lock.withLock { () -> Int in idle?.cancel(); turnText = ""; turnError = nil; turnID = nil; self.tap = tap; turnSerial += 1; return turnSerial }
         return try await withCheckedThrowingContinuation { c in
             lock.withLock { turnWaiter = c }
             Task { [weak self] in
                 do {
-                    let r = try await self?.request("turn/start", ["threadId": thread, "input": items, "outputSchema": schema])
+                    let r = try await self?.request("turn/start", ["threadId": thread, "input": items, "outputSchema": CodexServer.rawMarker],
+                                                     raw: schemaJSON)
                     guard let self, let id = (r?["turn"] as? [String: Any])?["id"] as? String else { return }
                     // Interrupted before Codex said which turn it was: stop that turn now.
                     let stale = self.lock.withLock { () -> Bool in
@@ -157,11 +159,14 @@ final class CodexServer: @unchecked Sendable {
 
     // MARK: JSON-RPC
 
-    private func request(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+    /// Stands in for JSON text that must go out with its key order kept (the output schema).
+    static let rawMarker = "__hands_raw_json__"
+
+    private func request(_ method: String, _ params: [String: Any], raw: String? = nil) async throws -> [String: Any] {
         guard isRunning else { throw HandsError.message("Couldn't start Codex (\(stderrTail().prefix(160))).") }
         return try await withCheckedThrowingContinuation { c in
             let id = lock.withLock { () -> Int in nextID += 1; responses[nextID] = c; return nextID }
-            write(["id": id, "method": method, "params": params])
+            write(["id": id, "method": method, "params": params], raw: raw)
         }
     }
 
@@ -173,8 +178,12 @@ final class CodexServer: @unchecked Sendable {
         write(["id": id, "method": method, "params": params])
     }
 
-    private func write(_ obj: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+    private func write(_ obj: [String: Any], raw: String? = nil) {
+        guard var data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+        if let raw {
+            data = Data(String(decoding: data, as: UTF8.self)
+                .replacingOccurrences(of: "\"\(CodexServer.rawMarker)\"", with: raw).utf8)
+        }
         do { try input.fileHandleForWriting.write(contentsOf: data + Data([0x0A])) } catch { failAll("Stopped.") }
     }
 
@@ -204,6 +213,10 @@ final class CodexServer: @unchecked Sendable {
             if skip { return }
         }
         switch method {
+        case "item/agentMessage/delta":
+            if let piece = params["delta"] as? String { lock.withLock { tap }?.feed(text: piece) }
+        case "item/started":
+            if let item = params["item"] as? [String: Any], item["type"] as? String == "agentMessage" { lock.withLock { tap }?.restart() }
         case "item/completed":
             if let item = params["item"] as? [String: Any], item["type"] as? String == "agentMessage" {
                 lock.withLock { turnText = item["text"] as? String ?? turnText }
@@ -220,7 +233,7 @@ final class CodexServer: @unchecked Sendable {
 
     private func finishTurn(text: String = "", error: Error? = nil) {
         let w = lock.withLock { () -> CheckedContinuation<String, Error>? in
-            defer { turnWaiter = nil; turnID = nil }
+            defer { turnWaiter = nil; turnID = nil; tap = nil }
             return turnWaiter
         }
         armIdle()

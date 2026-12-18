@@ -144,7 +144,7 @@ final class Brain {
         return p
     }
 
-    /// `onAction` gets each action as soon as the model has written it (Claude Code only), so the
+    /// `onAction` gets each action as soon as the model has written it (Claude Code and Codex), so the
     /// agent can start acting while the rest of the reply is still coming.
     @MainActor func ask(question: String, shot: Shot?, elements: [AXItem], situation: Situation,
                         onAction: (@Sendable (Action) -> Void)? = nil) async throws -> Reply {
@@ -156,7 +156,7 @@ final class Brain {
         case .agy:
             return try await askAgy(prompt: prompt)
         case .codex:
-            return try await askCodex(prompt: prompt, shot: shot)
+            return try await askCodex(prompt: prompt, shot: shot, onAction: onAction)
         case .gemini:
             return try await askGemini(prompt: prompt)
         case .customAPI:
@@ -279,12 +279,13 @@ final class Brain {
     }
 
     /// Codex stays running for the task (`codex app-server`), one turn per step, screenshot attached.
-    @MainActor private func askCodex(prompt: String, shot: Shot?) async throws -> Reply {
+    @MainActor private func askCodex(prompt: String, shot: Shot?, onAction: (@Sendable (Action) -> Void)?) async throws -> Reply {
         let server = try codexServer()
         try await server.open(instructions: Brain.systemPrompt + Brain.toolFreeNote, resume: session)
         session = server.threadID
+        let tap = onAction.map { ActionTap(onAction: $0) }
         let message: String
-        do { message = try await server.turn(text: prompt, image: shot?.url, schema: Brain.strictSchema) }
+        do { message = try await server.turn(text: prompt, image: shot?.url, schemaJSON: Brain.strictSchemaJSON, tap: tap) }
         catch {
             let why = server.stderrTail()
             NSLog("Hands: Codex step failed: %@ (%@)", error.localizedDescription, why)
@@ -326,6 +327,32 @@ final class Brain {
         }
         return strict(obj)
     }()
+
+    /// `strictSchema` as JSON text with the reply's keys in Hands' order (say, confirm, countdown, teach,
+    /// actions…). OpenAI models write keys in schema order, so a confirm, countdown or teach is known
+    /// before any action streams in and Hands can start actions early safely.
+    static let strictSchemaJSON: String = orderedJSON(strictSchema)
+
+    static func orderedJSON(_ node: Any) -> String {
+        let order = ["type", "description", "additionalProperties", "required", "properties", "items", "enum",
+                     "say", "confirm", "countdown", "teach", "actions", "done", "more_steps", "marks"]
+        func rank(_ k: String) -> Int { order.firstIndex(of: k) ?? order.count }
+        switch node {
+        case let o as [String: Any]:
+            let keys = o.keys.sorted { (rank($0), $0) < (rank($1), $1) }
+            return "{" + keys.map { orderedJSON($0) + ":" + orderedJSON(o[$0]!) }.joined(separator: ",") + "}"
+        case let a as [Any]:
+            if let props = a as? [String], props.count > 1, Set(props).isSubset(of: Set(order)) {
+                return "[" + props.sorted { rank($0) < rank($1) }.map { orderedJSON($0) }.joined(separator: ",") + "]"
+            }
+            return "[" + a.map { orderedJSON($0) }.joined(separator: ",") + "]"
+        case is NSNull: return "null"
+        default:
+            if let n = node as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+            guard let d = try? JSONSerialization.data(withJSONObject: [node], options: [.fragmentsAllowed]) else { return "null" }
+            return String(String(decoding: d, as: UTF8.self).dropFirst().dropLast())
+        }
+    }
 
     @MainActor private func askGemini(prompt: String) async throws -> Reply {
         guard let gemini = Config.executablePath(named: "gemini") else {
@@ -697,7 +724,7 @@ final class ActionTap: @unchecked Sendable {
         // A second message or content block means the first answer was rejected (it broke the schema)
         // and is being written again: hand nothing more over; the agent runs the final reply's rest.
         if let kind = event["type"] as? String, kind == "message_start" || kind == "content_block_start" {
-            lock.withLock { if !text.isEmpty { blocked = true } }
+            restart()
             return
         }
         guard event["type"] as? String == "content_block_delta",
@@ -708,6 +735,14 @@ final class ActionTap: @unchecked Sendable {
         case "text_delta": piece = delta["text"] as? String ?? ""
         default: return
         }
+        feed(text: piece)
+    }
+
+    /// A new message or block started: if text already came, the first answer is being rewritten.
+    func restart() { lock.withLock { if !text.isEmpty { blocked = true } } }
+
+    /// A piece of the reply's JSON text as the model writes it (any backend that streams).
+    func feed(text piece: String) {
         guard !piece.isEmpty else { return }
         let ready: [Action] = lock.withLock {
             guard !blocked else { return [] }
