@@ -178,6 +178,12 @@ enum Config {
         set { d.set(newValue, forKey: "speakReplies") }
     }
 
+    /// Keep a live video feed of the windows agents work in (instant looks), instead of a fresh capture each time.
+    static var liveFeed: Bool {
+        get { d.object(forKey: "liveFeed") as? Bool ?? true }
+        set { d.set(newValue, forKey: "liveFeed") }
+    }
+
     /// Whether Hands may click and type, or only point.
     static var allowActions: Bool {
         get { d.object(forKey: "allowActions") as? Bool ?? true }

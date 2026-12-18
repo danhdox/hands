@@ -13,7 +13,7 @@ final class Agent: ObservableObject, Identifiable {
     private(set) var task: String
     let color: NSColor
     let started = Date()
-    @Published private(set) var phase: Phase = .thinking
+    @Published fileprivate(set) var phase: Phase = .thinking
     @Published private(set) var status = "Thinking"
     /// A send or delete is counting down on screen; Esc stops it.
     @Published private(set) var countingDown = false
@@ -201,14 +201,19 @@ final class Agent: ObservableObject, Identifiable {
 
     /// The agent's window as it is now: a screenshot, its accessibility elements and where it is.
     private func observe() async throws -> (WindowInfo?, Shot, [AXItem], Situation) {
+        let t0 = Date()
         let window = currentWindow()
+        let t1 = Date()
         let shot: Shot
         if let window, !Windows.isFrontmost(window) {
             shot = try await ScreenGrabber.capture(window: window.id)
         } else {
             shot = try await ScreenGrabber.capture(displayAt: window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
         }
+        let t2 = Date()
         let items = pid.map { AXSnapshot.collect(pid: $0, within: shot.bounds, window: window?.frame, windowID: window?.id) } ?? []
+        NSLog("Hands #%d look: window %.2fs, capture %.2fs (%@), elements %.2fs", id, t1.timeIntervalSince(t0), t2.timeIntervalSince(t1),
+              shot.windowOnly ? "window" : "display", Date().timeIntervalSince(t2))
         let situation = Situation(agent: id, appName: window?.app ?? appName, windowTitle: window?.title ?? "",
                                   windowID: window?.id, background: !(window.map(Windows.isFrontmost) ?? true),
                                   otherAgents: others?() ?? [])
@@ -227,6 +232,7 @@ final class Agent: ObservableObject, Identifiable {
                 if step == 0 { status = "Thinking" }
 
                 let window: WindowInfo?, shot: Shot, items: [AXItem], reply: Reply
+                var early: EarlyRunner?
                 if step == 0, usingHead, let head {
                     // Planned while the user was still talking.
                     let h = try await head.value
@@ -237,7 +243,28 @@ final class Agent: ObservableObject, Identifiable {
                     let t0 = Date()
                     (window, shot, items, situation) = try await observe()
                     let t1 = Date()
-                    reply = try await brain.ask(question: prompt, shot: shot, elements: items, situation: situation)
+                    if Config.allowActions, !teaching, Config.backend == .claude {
+                        // Act on each action the moment the model has written it, while the rest streams in.
+                        let (feed, cont) = AsyncStream<Action>.makeStream()
+                        let runner = EarlyRunner(agent: self, ctx: ActionContext(pid: pid ?? 0, windowID: window?.id, shot: shot, items: items))
+                        early = runner
+                        async let ran: Void = runner.run(feed)
+                        do {
+                            reply = try await brain.ask(question: prompt, shot: shot, elements: items, situation: situation,
+                                                        onAction: { cont.yield($0) })
+                        } catch {
+                            cont.finish()
+                            await ran
+                            throw error
+                        }
+                        cont.finish()
+                        await ran
+                        if runner.count > 0 {
+                            NSLog("Hands #%d ran %d action(s) while the reply was still coming", id, runner.count)
+                        }
+                    } else {
+                        reply = try await brain.ask(question: prompt, shot: shot, elements: items, situation: situation)
+                    }
                     NSLog("Hands #%d timing: look %.2fs, think %.2fs (%@)", id, t1.timeIntervalSince(t0), Date().timeIntervalSince(t1), Config.backend.rawValue)
                 }
                 try Task.checkCancellation()
@@ -308,25 +335,19 @@ final class Agent: ObservableObject, Identifiable {
                     actions = actions.map { var a = $0; a.confirmed = true; return a }
                     History.shared.add(.did, "\(label.lowercased()) after a \(Config.countdownSeconds) s countdown", agent: id)
                 }
-                var notes: [String] = []
-                var current = ctx
-                var failed = false
-                for action in actions {
+                // Actions that already ran while the reply streamed in aren't run again.
+                var notes: [String] = early?.notes ?? []
+                var current = early?.ctx ?? ctx
+                var failed = early?.failed ?? false
+                for action in actions.dropFirst(early?.count ?? 0) where !failed {
                     try Task.checkCancellation()
                     do {
-                        notes.append(try await perform(action, ctx: current))
+                        notes.append(try await runOne(action, current: &current))
                     } catch let e as HandsError {
                         // Tell the model what went wrong and let it look again, rather than giving up.
                         notes.append("couldn't \(action.type): \(e.localizedDescription)")
                         failed = true
-                        break
                     }
-                    // After switching apps or windows, later actions go to the new one.
-                    if action.type == "open_app" || action.type == "use_window" || pid != current.pid {
-                        current = ActionContext(pid: pid ?? 0, windowID: windowID, shot: ctx.shot, items: [])
-                    }
-                    // Clicks already waited for the window to react; other actions get a short beat.
-                    try await Task.sleep(nanoseconds: action.type.contains("click") ? 60_000_000 : 150_000_000)
                 }
                 History.shared.add(.did, notes.joined(separator: ", "), agent: id)
                 if failed {
@@ -432,6 +453,17 @@ final class Agent: ObservableObject, Identifiable {
         guard let pid, let w = Windows.front(of: pid) else { return nil }
         windowID = w.id
         return w
+    }
+
+    /// Runs one action of a step. After switching apps or windows, later actions go to the new one.
+    fileprivate func runOne(_ action: Action, current: inout ActionContext) async throws -> String {
+        let note = try await perform(action, ctx: current)
+        if action.type == "open_app" || action.type == "use_window" || pid != current.pid {
+            current = ActionContext(pid: pid ?? 0, windowID: windowID, shot: current.shot, items: [])
+        }
+        // Clicks already waited for the window to react; other actions get a short beat.
+        try await Task.sleep(nanoseconds: action.type.contains("click") ? 60_000_000 : 150_000_000)
+        return note
     }
 
     private func perform(_ action: Action, ctx: ActionContext) async throws -> String {
@@ -931,5 +963,38 @@ enum PointerShape {
         // Lean and press around the tip.
         shape.anchorPoint = CGPoint(x: 2 / size.width, y: (size.height - 2) / size.height)
         return shape
+    }
+}
+
+/// Runs a step's actions as they stream in from the model (see ActionTap), one after another.
+@MainActor
+fileprivate final class EarlyRunner {
+    private unowned let agent: Agent
+    var ctx: ActionContext
+    var notes: [String] = []
+    var count = 0
+    var failed = false
+
+    init(agent: Agent, ctx: ActionContext) {
+        self.agent = agent
+        self.ctx = ctx
+    }
+
+    func run(_ feed: AsyncStream<Action>) async {
+        for await action in feed {
+            guard !failed, !Task.isCancelled else { continue }
+            if count == 0 { agent.phase = .working }
+            count += 1
+            do {
+                var current = ctx
+                defer { ctx = current }
+                notes.append(try await agent.runOne(action, current: &current))
+            } catch let e as HandsError {
+                notes.append("couldn't \(action.type): \(e.localizedDescription)")
+                failed = true
+            } catch {
+                failed = true   // stopped
+            }
+        }
     }
 }

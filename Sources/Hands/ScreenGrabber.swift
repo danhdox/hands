@@ -72,7 +72,16 @@ enum Windows {
         }
     }
 
-    static func find(_ id: CGWindowID) -> WindowInfo? { all().first { $0.id == id } }
+    /// One window by id, read straight from the window server (fast, unlike a walk over `all()`).
+    static func find(_ id: CGWindowID) -> WindowInfo? {
+        guard let w = LiveFeed.describe(id), (w[kCGWindowLayer as String] as? Int) == 0,
+              let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+              let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+        return WindowInfo(id: id, pid: pid, app: w[kCGWindowOwnerName as String] as? String ?? "?",
+                          title: w[kCGWindowName as String] as? String ?? "",
+                          frame: CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0),
+                          onScreen: w[kCGWindowIsOnscreen as String] as? Bool ?? false)
+    }
 
     /// The front window of an app (on the current desktop when it has one there).
     static func front(of pid: pid_t) -> WindowInfo? {
@@ -128,6 +137,10 @@ enum ScreenGrabber {
 
     /// Captures one window by itself, even when it's covered or on another desktop.
     static func capture(window id: CGWindowID, maxLongEdge: CGFloat = 1568) async throws -> Shot {
+        if let (image, bounds) = await LiveFeed.frame(window: id, maxLongEdge: maxLongEdge) {
+            return Shot(url: try save(image), pixelSize: CGSize(width: image.width, height: image.height),
+                        bounds: bounds, windowOnly: true)
+        }
         let content = try await content(onScreenOnly: false)
         guard let w = content.windows.first(where: { $0.windowID == id }) else {
             throw HandsError.message("That window has closed.")
@@ -140,6 +153,7 @@ enum ScreenGrabber {
 
     /// A window's image in memory (not saved), with its bounds, for before/after comparisons.
     static func image(window id: CGWindowID) async throws -> (CGImage, CGRect) {
+        if let live = await LiveFeed.frame(window: id) { return live }
         let content = try await content(onScreenOnly: false)
         guard let w = content.windows.first(where: { $0.windowID == id }) else { throw HandsError.message("That window has closed.") }
         let img = try await grab(SCContentFilter(desktopIndependentWindow: w), size: w.frame.size, maxLongEdge: 1200, cursor: false)
