@@ -184,6 +184,10 @@ enum ActionFeedback {
         }
         cursor.move(to: t)
         cursor.say(label)
+        // Let the pointer get there before the action lands, so people see where it acts
+        // instead of the result appearing first and the pointer arriving after (capped, to stay quick).
+        let wait = min(cursor.arrival, 0.6)
+        if wait > 0.03 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
         switch a.type {
         case "click", "right_click":
             cursor.tap(); ActionFX.shared.ring(at: t, color: color)
@@ -196,7 +200,12 @@ enum ActionFeedback {
                 cursor.move(to: z)
             }
         case "type", "set_value":
+            // The text lands as the pointer finishes "typing" it, not before.
             cursor.typeOut(a.text ?? "")
+            try await Task.sleep(nanoseconds: UInt64(AgentCursor.typeOutTime(a.text ?? "") * 1_000_000_000))
+        case "select", "format":
+            // Long enough to read "Selecting…" / "Making it bold" before it happens.
+            try await Task.sleep(nanoseconds: 300_000_000)
         case "scroll":
             ActionFX.shared.scroll(at: t, down: (a.dy ?? 3) >= 0, color: color)
         default: break   // keys and menus are named in the card; no extra chip by the badge

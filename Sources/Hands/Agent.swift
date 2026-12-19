@@ -743,12 +743,12 @@ final class AgentCursor {
         let chars = Array(text.prefix(80))
         guard !chars.isEmpty else { return }
         var n = 0
-        let step = min(0.035, 1.1 / Double(chars.count))
+        let step = min(0.03, 0.6 / Double(chars.count))
         let t = Timer(timeInterval: step, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { timer.invalidate(); return }
                 n += 1
-                self.say("Typing “" + String(chars.prefix(n)) + (n < chars.count ? "▍" : "”"))
+                self.layoutCard(title: nil, body: "Typing “" + String(chars.prefix(n)) + (n < chars.count ? "▍" : "”"), maxLines: 2)
                 if n >= chars.count { timer.invalidate() }
             }
         }
@@ -760,7 +760,16 @@ final class AgentCursor {
 
     /// A one-line status while working.
     /// The badge already says who this is, so the card shows only what it's doing.
-    func say(_ text: String) { layoutCard(title: nil, body: text, maxLines: 2) }
+    func say(_ text: String) {
+        typeTimer?.invalidate()   // a new step's words replace any typing still being shown
+        layoutCard(title: nil, body: text, maxLines: 2)
+    }
+
+    /// Seconds the typing shown by `typeOut` takes.
+    static func typeOutTime(_ text: String) -> TimeInterval {
+        let n = min(text.count, 80)
+        return n == 0 ? 0 : Double(n) * min(0.03, 0.6 / Double(n))
+    }
 
     /// A reply or question, shown beside the pointer and left up long enough to read.
     func present(title: String, _ text: String, at cgPoint: CGPoint?, linger: TimeInterval?) {
@@ -827,6 +836,9 @@ final class AgentCursor {
     }
 
     /// Glides to a point (global CoreGraphics coordinates, top-left origin).
+    /// Seconds until the pointer finishes its current glide.
+    var arrival: TimeInterval { max(0, glideStart + glideTime - CACurrentMediaTime()) }
+
     func move(to cgPoint: CGPoint) {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let target = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)

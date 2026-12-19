@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// captured, so evidence films never show the user's other windows. Apps that start during the
 /// recording (a second Hands running a task) are picked up within a second.
 enum EvidenceRecorder {
-    static func run(dir: String, fps: Double, apps: [String]) -> Never {
+    static func run(dir: String, fps: Double, apps: [String], desktop: Bool = false) -> Never {
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let wanted = Set(apps.map { $0.lowercased() } + ["hands"])
@@ -18,15 +18,22 @@ enum EvidenceRecorder {
         Task {
             do {
                 func filter() async throws -> (SCContentFilter, SCDisplay) {
-                    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                    let content = try await SCShareableContent.excludingDesktopWindows(!desktop, onScreenWindowsOnly: true)
                     let first = content.windows.first { w in
                         let n = (w.owningApplication?.applicationName ?? "").lowercased()
                         return n != "hands" && wanted.contains(n) && w.windowLayer == 0
                     }
                     let display = first.flatMap { f in content.displays.first { $0.frame.intersects(f.frame) } }
                         ?? content.displays.first { $0.displayID == CGMainDisplayID() } ?? content.displays[0]
-                    let included = content.applications.filter { wanted.contains($0.applicationName.lowercased()) }
-                    return (SCContentFilter(display: display, including: included, exceptingWindows: []), display)
+                    // --desktop: the wallpaper too (only its window, not the Dock, menu bar or desktop icons),
+                    // so the film shows a real Mac instead of windows floating on black.
+                    let windows = content.windows.filter { w in
+                        let n = (w.owningApplication?.applicationName ?? "").lowercased()
+                        if wanted.contains(n) { return true }
+                        return desktop && w.windowLayer < -1000 && (n == "wallpaper" || n == "dock")
+                            && w.frame.width >= display.frame.width * 0.9
+                    }
+                    return (SCContentFilter(display: display, including: windows), display)
                 }
                 let (f, display) = try await filter()
                 let cfg = SCStreamConfiguration()

@@ -25,7 +25,8 @@ func runOverlayThenExit(_ marks: [ResolvedMark], seconds: TimeInterval = 6) {
 
 if let dir = argValue("--record") {
     EvidenceRecorder.run(dir: dir, fps: argValue("--fps").flatMap(Double.init) ?? 12,
-                         apps: (argValue("--apps") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+                         apps: (argValue("--apps") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) },
+                         desktop: args.contains("--desktop"))
 }
 
 if let dir = argValue("--marks") {
