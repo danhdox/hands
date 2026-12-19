@@ -506,6 +506,13 @@ final class Agent: ObservableObject, Identifiable {
             pid = w.pid
             windowID = w.id
             return w.title.isEmpty ? "switched to \(w.app)" : "switched to \(w.app) \"\(w.title)\""
+        case "select", "format":
+            guard let element = TextFormat.textElement(action, ctx: ctx) else {
+                throw HandsError.message("I couldn't find a text field to \(action.type) in.")
+            }
+            if action.type == "select" { return try TextFormat.select(action.text ?? "", in: element) }
+            let title = ctx.windowID.flatMap { Windows.find($0)?.title } ?? ""
+            return try TextFormat.format(action.text ?? "bold", in: element, pid: ctx.pid, windowTitle: title)
         default:
             let action = Agent.matchTitle(action, in: ctx)
             // Show it on screen first (move there, then the click ring, drag trail, keycap, typed text…).

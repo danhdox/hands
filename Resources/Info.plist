@@ -22,6 +22,8 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Hands styles text in apps like TextEdit while they stay in the background, where their own Bold button and menus don't work.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hands listens while you hold the hotkey so you can ask about your screen.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

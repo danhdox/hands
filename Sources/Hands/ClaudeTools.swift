@@ -402,6 +402,17 @@ final class ToolHost {
                     notes.append(msg)
                     pendingLogs.append(PendingLog(action: action, app: action.text, windowID: w?.id, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
                 }
+            case "select", "format":
+                guard let element = TextFormat.textElement(action, ctx: ctx) else {
+                    throw HandsError.message("No text field to \(action.type) in.")
+                }
+                let msg: String
+                if dryRun { msg = "DRY RUN: would \(action.type) \(action.text ?? "")" }
+                else if action.type == "select" { msg = try TextFormat.select(action.text ?? "", in: element) }
+                else { msg = try TextFormat.format(action.text ?? "bold", in: element, pid: ctx.pid,
+                                                   windowTitle: ctx.windowID.flatMap { Windows.find($0)?.title } ?? "") }
+                notes.append(msg)
+                pendingLogs.append(PendingLog(action: action, app: nil, windowID: ctx.windowID, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
             case "use_window":
                 guard let wid = action.window, let w = Windows.find(CGWindowID(wid)) else { throw HandsError.message("No such window.") }
                 look = try await capture(w).1
@@ -573,7 +584,7 @@ enum MCPBridge {
     static let actionSchema: [String: Any] = [
         "type": "object", "required": ["type"],
         "properties": [
-            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait"]],
+            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait", "select", "format"]],
             "element": ["type": "integer", "description": "Element id from the latest hands_look or hands_act of this window"],
             "x": ["type": "number", "description": "Screenshot pixels"], "y": ["type": "number"],
             "text": ["type": "string", "description": "Text for type/set_value, menu path like \"File > New\", or app name for open_app"],
@@ -609,7 +620,7 @@ enum MCPBridge {
              "inputSchema": ["type": "object", "properties": [:]]],
             ["name": "hands_look", "description": "Mac computer use: screenshot any app window (even covered or on another desktop) or the display, plus its clickable elements with ids. Use instead of a full-screen screenshot.",
              "inputSchema": ["type": "object", "properties": target]],
-            ["name": "hands_act", "description": "Mac computer use: click, type and operate any app window in the background without moving the user's mouse or taking focus: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait. Automatically returns a fresh screenshot and updated element ids after the actions run — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; batch multiple actions in one call whenever possible. Coordinates are pixels of the latest screenshot of that window.",
+            ["name": "hands_act", "description": "Mac computer use: click, type and operate any app window in the background without moving the user's mouse or taking focus: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait, plus select (pick words in a text area) and format (bold/italic/plain in TextEdit), which work where background drags and greyed menus don't. Automatically returns a fresh screenshot and updated element ids after the actions run — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; batch multiple actions in one call whenever possible. Coordinates are pixels of the latest screenshot of that window.",
              "inputSchema": ["type": "object", "required": ["actions"],
                              "properties": target.merging([
                                 "actions": ["type": "array", "items": actionSchema],
@@ -1011,7 +1022,8 @@ enum CLIBridge {
       hands say "Done!"
       hands say --app Finder --element 12 "This is the folder"
 
-    Action types: click, double_click, right_click, drag, type, set_value, key, menu, scroll, open_app, use_window, wait.
+    Action types: click, double_click, right_click, drag, type, set_value, key, menu, scroll, open_app, use_window, wait,
+    select (element + text: words to select; empty selects all), format (text: bold, italic or plain; TextEdit).
     Safety: never approve macOS permission prompts, type passwords/secrets, or buy/pay/move money;
     confirm with the user before sending, deleting, submitting, or changing settings.
     """
