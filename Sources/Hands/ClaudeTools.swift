@@ -406,6 +406,11 @@ final class ToolHost {
                 guard let element = TextFormat.textElement(action, ctx: ctx) else {
                     throw HandsError.message("No text field to \(action.type) in.")
                 }
+                if !dryRun {
+                    seats[current]?.hide?.cancel()
+                    _ = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
+                                                        label: ActionFeedback.label(for: action, in: ctx))
+                }
                 let msg: String
                 if dryRun { msg = "DRY RUN: would \(action.type) \(action.text ?? "")" }
                 else if action.type == "select" { msg = try TextFormat.select(action.text ?? "", in: element) }

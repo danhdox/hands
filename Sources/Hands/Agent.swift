@@ -510,6 +510,8 @@ final class Agent: ObservableObject, Identifiable {
             guard let element = TextFormat.textElement(action, ctx: ctx) else {
                 throw HandsError.message("I couldn't find a text field to \(action.type) in.")
             }
+            _ = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
+                                                label: ActionFeedback.label(for: action, in: ctx))
             if action.type == "select" { return try TextFormat.select(action.text ?? "", in: element) }
             let title = ctx.windowID.flatMap { Windows.find($0)?.title } ?? ""
             return try TextFormat.format(action.text ?? "bold", in: element, pid: ctx.pid, windowTitle: title)

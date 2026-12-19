@@ -101,6 +101,51 @@ enum TextFormat {
         s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
 
+    /// Where the agent's pointer should sit for a text action: on the words being selected or
+    /// styled, or at the caret where typing goes, instead of the middle of a large text area.
+    static func pointerSpot(_ action: Action, ctx: ActionContext) -> CGPoint? {
+        guard ["type", "set_value", "select", "format"].contains(action.type),
+              let el = textElement(action, ctx: ctx),
+              let full = value(el, kAXValueAttribute) as? String else { return nil }
+        let length = (full as NSString).length
+        var current = CFRange(location: length, length: 0)
+        if let v = value(el, kAXSelectedTextRangeAttribute) { AXValueGetValue(v as! AXValue, .cfRange, &current) }
+        var target: CFRange
+        switch action.type {
+        case "select":
+            let words = action.text ?? ""
+            let r = words.isEmpty ? NSRange(location: 0, length: length)
+                                  : (full as NSString).range(of: words, options: .caseInsensitive)
+            guard r.location != NSNotFound else { return nil }
+            target = CFRange(location: r.location, length: r.length)
+        case "format":
+            target = current.length > 0 ? current : CFRange(location: 0, length: length)
+        default:   // typing lands at the caret, or replaces the selection
+            target = current.length > 0 ? current : CFRange(location: max(0, current.location - 1), length: current.location > 0 ? 1 : 0)
+        }
+        if target.length > 0, let rect = bounds(el, CFRange(location: target.location, length: min(target.length, 1))) {
+            // On the first selected letter (or just past the caret), at the line's height.
+            let atEnd = (action.type == "type" || action.type == "set_value") && current.length == 0
+            return CGPoint(x: atEnd ? rect.maxX + 2 : rect.minX + 2, y: rect.midY)
+        }
+        // Empty field: its first line.
+        var pos: CGPoint = .zero, size: CGSize = .zero
+        guard let pv = value(el, kAXPositionAttribute), let sv = value(el, kAXSizeAttribute),
+              AXValueGetValue(pv as! AXValue, .cgPoint, &pos), AXValueGetValue(sv as! AXValue, .cgSize, &size) else { return nil }
+        return CGPoint(x: pos.x + 12, y: pos.y + min(14, size.height / 2))
+    }
+
+    private static func bounds(_ el: AXUIElement, _ range: CFRange) -> CGRect? {
+        var r = range
+        guard let v = AXValueCreate(.cfRange, &r) else { return nil }
+        var out: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(el, kAXBoundsForRangeParameterizedAttribute as CFString, v, &out) == .success,
+              let o = out else { return nil }
+        var rect = CGRect.zero
+        guard AXValueGetValue(o as! AXValue, .cgRect, &rect), rect.width >= 0, rect.height > 1 else { return nil }
+        return rect
+    }
+
     /// The element an action names, or the app's focused text element.
     static func textElement(_ action: Action, ctx: ActionContext) -> AXUIElement? {
         if let id = action.element, let item = ctx.items.first(where: { $0.id == id }) { return item.element }

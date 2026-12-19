@@ -176,7 +176,9 @@ enum ActionFeedback {
     @discardableResult
     static func before(_ a: Action, ctx: ActionContext, cursor: AgentCursor, color: NSColor, label: String) async throws -> CGPoint? {
         let visible = Windows.find(ctx.windowID ?? 0)?.onScreen ?? (ctx.windowID == nil)
-        guard visible, let t = ActionRunner.target(of: a, in: ctx) ?? windowAnchor(ctx) else {
+        let frame = ctx.windowID.flatMap { Windows.find($0)?.frame }
+        let textSpot = TextFormat.pointerSpot(a, ctx: ctx).flatMap { p in frame.map { $0.contains(p) } == false ? nil : p }
+        guard visible, let t = textSpot ?? ActionRunner.target(of: a, in: ctx) ?? windowAnchor(ctx) else {
             cursor.hide()
             return nil
         }
@@ -237,6 +239,8 @@ enum ActionFeedback {
         case "menu": return "Choosing \((a.text ?? "").replacingOccurrences(of: ">", with: "›"))"
         case "scroll": return (a.dy ?? 3) >= 0 ? "Scrolling down" : "Scrolling up"
         case "wait": return "Waiting"
+        case "select": return (a.text ?? "").isEmpty ? "Selecting all the text" : "Selecting \"\((a.text ?? "").prefix(40))\""
+        case "format": return "Making it \(a.text ?? "bold")"
         default: return a.type.capitalized
         }
     }
