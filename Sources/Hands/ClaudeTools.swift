@@ -23,22 +23,55 @@ final class ControlServer: @unchecked Sendable {
         self.handler = handler
     }
 
+    /// Serves agents on the control socket. A second copy of Hands (a `--do` test run, a relaunch that
+    /// overlaps the old app) leaves a working socket alone, and whoever is running takes the socket back
+    /// within a few seconds if it was removed or its owner quit, so agents' tools never point at nothing.
     func start() {
+        if !ControlServer.alive() { bind() }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 3, repeating: 3)
+        timer.setEventHandler { [weak self] in
+            guard let self, !ControlServer.alive() else { return }
+            NSLog("Hands: control socket wasn't answering; serving it again")
+            self.bind()
+        }
+        timer.resume()
+        watchdog = timer
+    }
+
+    private var watchdog: DispatchSourceTimer?
+
+    /// True when something is accepting connections on the socket.
+    static func alive() -> Bool {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0, var addr = address(ControlChannel.socketPath) else { return false }
+        defer { close(fd) }
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        } == 0
+    }
+
+    private func bind() {
         let path = ControlChannel.socketPath
         unlink(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0, var addr = ControlServer.address(path) else { return }
         let ok = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         guard ok == 0 else { close(fd); NSLog("Hands: couldn't open control socket"); return }
         chmod(path, 0o600)
         listen(fd, 8)
+        let old = listenFD
         listenFD = fd
+        if old >= 0 { close(old) }
         let thread = Thread { [self] in
             while true {
                 let client = accept(fd, nil, nil)
-                if client < 0 { continue }
+                if client < 0 {
+                    if listenFD != fd { return }   // replaced by a newer socket
+                    continue
+                }
                 Thread { self.serve(client) }.start()
             }
         }
@@ -362,7 +395,7 @@ final class ToolHost {
                     notes.append("DRY RUN: would open_app \(action.text ?? "")")
                     pendingLogs.append(PendingLog(action: action, app: action.text, windowID: nil, point: nil, beforeShot: ctx.shot.url.path, result: "dry_run", error: nil))
                 } else {
-                    let app = try await ActionRunner.openApp(named: action.text ?? "")
+                    let app = try await AppLocator.open(named: action.text ?? "")
                     let w = try await waitForWindow(app.processIdentifier)
                     ctx = ActionContext(pid: app.processIdentifier, windowID: w?.id, shot: look.shot, items: [])
                     let msg = "opened \(action.text ?? "")" + (w.map { " (window \($0.id))" } ?? " (no window yet)")
@@ -464,7 +497,7 @@ final class ToolHost {
 
     private func openApp(_ args: [String: Any]) async throws -> [String: Any] {
         let name = args["name"] as? String ?? ""
-        let app = try await ActionRunner.openApp(named: name)
+        let app = try await AppLocator.open(named: name)
         _ = try await waitForWindow(app.processIdentifier)
         let mine = Windows.all().filter { $0.pid == app.processIdentifier }
         if mine.isEmpty { return ["text": "\(name) is open in the background with no window. Use hands_act with a menu action such as \"File > New\" and app \"\(name)\"."] }

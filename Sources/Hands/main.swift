@@ -7,6 +7,7 @@ import ImageIO
 //   Hands --bubble "text"       Streams text into the bubble, for design checks.
 //   Hands --capture-test        Captures the screen and lists accessibility items of the frontmost app.
 //   Hands --demo-overlay        Shows sample marks for 6 seconds.
+//   Hands --record <dir> --apps "A,B"   Records only those apps and Hands' pointers, until <dir>/stop exists.
 
 let args = CommandLine.arguments
 
@@ -20,6 +21,11 @@ func runOverlayThenExit(_ marks: [ResolvedMark], seconds: TimeInterval = 6) {
     let overlay = OverlayController()
     overlay.show(marks)
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
+}
+
+if let dir = argValue("--record") {
+    EvidenceRecorder.run(dir: dir, fps: argValue("--fps").flatMap(Double.init) ?? 12,
+                         apps: (argValue("--apps") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
 }
 
 if let dir = argValue("--marks") {

@@ -492,7 +492,7 @@ final class Agent: ObservableObject, Identifiable {
         switch action.type {
         case "open_app":
             let name = action.text ?? ""
-            let app = try await ActionRunner.openApp(named: name)
+            let app = try await AppLocator.open(named: name)
             pid = app.processIdentifier
             windowID = nil
             for _ in 0..<20 where Windows.front(of: app.processIdentifier) == nil {
