@@ -243,7 +243,7 @@ final class Agent: ObservableObject, Identifiable {
                     let t0 = Date()
                     (window, shot, items, situation) = try await observe()
                     let t1 = Date()
-                    if Config.allowActions, !teaching, [.claude, .codex].contains(Config.backend) {
+                    if Config.allowActions, !teaching, [.claude, .codex, .agy, .gemini].contains(Config.backend) {
                         // Act on each action the moment the model has written it, while the rest streams in.
                         let (feed, cont) = AsyncStream<Action>.makeStream()
                         let runner = EarlyRunner(agent: self, ctx: ActionContext(pid: pid ?? 0, windowID: window?.id, shot: shot, items: items))
