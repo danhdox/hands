@@ -375,7 +375,9 @@ final class Brain {
         \(Brain.schema)
         """
         // stream-json: the answer arrives in pieces, so actions can start before it's finished.
-        var args = ["-p", fullPrompt, "-o", "stream-json"]
+        // --skip-trust: Gemini won't run in a folder it hasn't been told to trust, and it runs in Hands' own
+        // support folder, which has no Gemini settings, hooks or MCP servers to load.
+        var args = ["--skip-trust", "-p", fullPrompt, "-o", "stream-json"]
         if !Config.model.isEmpty, Config.model != "default" { args += ["-m", Config.model] }
         let tap = onAction.map { ActionTap(onAction: $0, needsGateKeys: true) }
         let (output, errData, _) = try await runProcess(executable: gemini, args: args, name: "Gemini",
