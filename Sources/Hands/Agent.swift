@@ -361,6 +361,13 @@ final class Agent: ObservableObject, Identifiable {
                     continue
                 }
                 failures = 0
+                // A "done" written alongside actions was decided before seeing what they did: typing and keys can
+                // go nowhere in a background window, and a click can hit the wrong thing. One more look checks it.
+                if reply.done == true, !actions.isEmpty {
+                    try await settle()
+                    prompt = "Done: \(notes.joined(separator: "; ")). You set done before seeing the result. Here is your window now: check it against the task. If it's finished, set done and report the result; if not, fix it (typing and keys may not reach a background window; clicking its buttons works)."
+                    continue
+                }
                 if reply.done == true {
                     History.shared.add(.hands, reply.say, agent: id)
                     finish(.done, reply.say)
@@ -456,6 +463,21 @@ final class Agent: ObservableObject, Identifiable {
     }
 
     /// Runs one action of a step. After switching apps or windows, later actions go to the new one.
+    /// A click carries its element's title in `text` as a check. Models sometimes take an id one off
+    /// (#13 "4" for the "5" button); when the id's title doesn't match and exactly one element has that
+    /// title, the click goes to that one.
+    static func matchTitle(_ action: Action, in ctx: ActionContext) -> Action {
+        guard action.type.contains("click"), let id = action.element,
+              let want = action.text?.trimmingCharacters(in: .whitespaces).lowercased(), !want.isEmpty,
+              let item = ctx.items.first(where: { $0.id == id }), item.title.lowercased() != want else { return action }
+        let matches = ctx.items.filter { $0.title.lowercased() == want }
+        guard matches.count == 1 else { return action }
+        NSLog("Hands: click on #%d \"%@\" moved to #%d \"%@\"", id, item.title, matches[0].id, matches[0].title)
+        var a = action
+        a.element = matches[0].id
+        return a
+    }
+
     fileprivate func runOne(_ action: Action, current: inout ActionContext) async throws -> String {
         let note = try await perform(action, ctx: current)
         if action.type == "open_app" || action.type == "use_window" || pid != current.pid {
@@ -485,6 +507,7 @@ final class Agent: ObservableObject, Identifiable {
             windowID = w.id
             return w.title.isEmpty ? "switched to \(w.app)" : "switched to \(w.app) \"\(w.title)\""
         default:
+            let action = Agent.matchTitle(action, in: ctx)
             // Show it on screen first (move there, then the click ring, drag trail, keycap, typed text…).
             let shown = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
                                                         label: ActionFeedback.label(for: action, in: ctx))

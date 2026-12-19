@@ -135,10 +135,11 @@ final class Brain {
             if elements.isEmpty {
                 p += "No accessibility elements available; use screenshot coordinates.\n"
             } else {
-                p += "Accessibility elements in your window (id role \"title\" [x,y,w,h] in screenshot pixels):\n"
+                // "#14" rather than "14": a bare number reads like a label, and models clicked element 5 for a "5" button.
+                p += "Accessibility elements in your window (#id role \"title\" [x,y,w,h] in screenshot pixels). `element` is the number after #, never the title, so a button titled \"5\" is clicked by its own #id. On a click, also put that element's title in `text` so Hands can check it:\n"
                 for e in elements {
                     let r = shot.rectToImage(e.frame)
-                    p += "\(e.id) \(e.role) \"\(e.title)\" [\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))]\n"
+                    p += "#\(e.id) \(e.role) \"\(e.title)\" [\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))]\n"
                 }
             }
         }

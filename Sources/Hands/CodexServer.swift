@@ -81,10 +81,14 @@ final class CodexServer: @unchecked Sendable {
             try? fm.removeItem(at: auth)
             try? fm.createSymbolicLink(at: auth, withDestinationURL: real)
         }
+        // Medium, not low: at low, Codex clicked neighbouring buttons (4 or 7 for 5) and needed twice the rounds.
         let config = dir.appendingPathComponent("config.toml")
-        if !fm.fileExists(atPath: config.path) {
-            try? "# Hands' own Codex settings (no MCP servers, plugins or hooks).\nmodel_reasoning_effort = \"low\"\n"
-                .write(to: config, atomically: true, encoding: .utf8)
+        let settings = "# Hands' own Codex settings (no MCP servers, plugins or hooks).\nmodel_reasoning_effort = \"medium\"\n"
+        // Hands' earlier default, with nothing else changed by the user: move it up to medium.
+        let lines = (try? String(contentsOf: config, encoding: .utf8))?.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        if lines == nil || lines == ["model_reasoning_effort = \"low\""] {
+            try? settings.write(to: config, atomically: true, encoding: .utf8)
         }
         return dir
     }
