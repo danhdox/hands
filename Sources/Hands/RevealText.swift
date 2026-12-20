@@ -51,7 +51,9 @@ final class RevealText: NSView {
             var s = w.word
             if truncated, i == rects.count - 1 { s += "…" }
             let t = CATextLayer()
-            t.string = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: textColor])
+            var color = textColor.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance { color = self.textColor.cgColor }
+            t.string = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: NSColor(cgColor: color) ?? textColor])
             t.contentsScale = scale
             t.frame = CGRect(x: w.rect.minX, y: w.rect.minY, width: w.rect.width + 12, height: w.rect.height + 2)
             t.actions = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull()]

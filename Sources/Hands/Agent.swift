@@ -672,6 +672,9 @@ final class AgentCursor {
         panel.hidesOnDeactivate = false
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        // The card is light frosted glass with dark text in either system appearance; following dark mode
+        // turned it mid-grey with grey text that was hard to read.
+        panel.appearance = NSAppearance(named: .aqua)
 
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
@@ -683,7 +686,7 @@ final class AgentCursor {
         titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         titleLabel.textColor = identity == nil ? .secondaryLabelColor : color.blended(withFraction: 0.25, of: .black) ?? color
         bodyText.font = .systemFont(ofSize: 13, weight: .regular)
-        bodyText.textColor = .labelColor
+        bodyText.textColor = NSColor(calibratedWhite: 0.1, alpha: 1)
         dot.wantsLayer = true
         dot.layer?.backgroundColor = color.cgColor
         dot.layer?.cornerRadius = 3.5
