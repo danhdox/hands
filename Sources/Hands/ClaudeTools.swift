@@ -548,11 +548,12 @@ final class ToolHost {
         let visible = id == 0 || (Windows.find(id)?.onScreen ?? false)
         for m in resolved {
             guard visible, m.kind != .note, let start = OverlayController.penStart(m) else { overlay.add(m); continue }
+            overlay.prepare(near: start)   // window up while the pointer glides there, not when the pen lands
             s.cursor.move(to: start)
             s.cursor.say(Self.drawStatus(m))
             await s.cursor.arrive(limit: 1.0)
-            if let trace = overlay.add(m) {
-                s.cursor.trace(trace.points, duration: trace.duration)
+            if let trace = overlay.add(m, driven: true) {
+                s.cursor.trace(trace.points, duration: trace.duration, ink: trace.progress)
                 try await Task.sleep(nanoseconds: UInt64((trace.duration + 0.12) * 1_000_000_000))
             } else {
                 s.cursor.tap()

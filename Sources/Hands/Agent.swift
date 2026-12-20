@@ -639,6 +639,7 @@ final class AgentCursor {
     private var traceLen: [CGFloat] = []
     private var traceStart: CFTimeInterval = 0
     private var traceTime: CFTimeInterval = 0
+    private var traceInk: ((Double) -> Void)?
     // The card eases to its new size instead of jumping.
     private var cardSize: CGSize = .zero
     private var cardTarget: CGSize = .zero
@@ -836,8 +837,11 @@ final class AgentCursor {
 
     /// Follows a pen stroke (global CoreGraphics points) over `duration`, with the pen's easing,
     /// so the pointer draws the mark as it appears.
-    func trace(_ points: [CGPoint], duration: Double) {
-        guard points.count > 1, position != nil else { return }
+    func trace(_ points: [CGPoint], duration: Double, ink: ((Double) -> Void)? = nil) {
+        guard points.count > 1, position != nil else { ink?(1); return }
+        finishInk()
+        traceInk = ink
+        ink?(0)
         hideWork?.cancel()
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         tracePts = points.map { CGPoint(x: $0.x, y: primaryHeight - $0.y) }
@@ -849,6 +853,13 @@ final class AgentCursor {
         goal = tracePts.last!
         glideTime = 0
         startTimer()
+    }
+
+    /// Lays down whatever is left of the stroke being traced (when the trace ends or is cut short).
+    private func finishInk() {
+        let ink = traceInk
+        traceInk = nil
+        ink?(1)
     }
 
     private func tracePoint(_ e: Double) -> CGPoint {
@@ -886,6 +897,7 @@ final class AgentCursor {
         hideWork?.cancel()   // a new move means the agent is still here; an earlier reply's timer mustn't hide it
         if position != nil, tracePts.isEmpty, hypot(target.x - goal.x, target.y - goal.y) < 1 { return }
         tracePts = []
+        finishInk()
         goal = target
         if position == nil {
             let m = NSEvent.mouseLocation
@@ -953,6 +965,7 @@ final class AgentCursor {
         link?.invalidate()
         link = nil
         tracePts = []
+        finishInk()
         guard position != nil else { return }
         position = nil
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; panel.animator().alphaValue = 0 },
@@ -972,10 +985,12 @@ final class AgentCursor {
         var moving = p != goal || !tracePts.isEmpty
         if !tracePts.isEmpty {
             let u = traceTime <= 0 ? 1 : (now - traceStart) / traceTime
-            let next = u >= 1 ? tracePts.last! : tracePoint(PenEase.value(u))
+            let e = u >= 1 ? 1 : PenEase.value(u)
+            let next = u >= 1 ? tracePts.last! : tracePoint(e)
+            traceInk?(e)
             velocity = CGPoint(x: (next.x - p.x) / dt, y: (next.y - p.y) / dt)
             p = next
-            if u >= 1 { tracePts = []; goal = p }
+            if u >= 1 { tracePts = []; goal = p; finishInk() }
             position = p
             place()
         } else if moving {

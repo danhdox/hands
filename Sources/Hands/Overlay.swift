@@ -23,6 +23,9 @@ struct ResolvedMark {
 struct PenTrace {
     var points: [CGPoint]
     var duration: Double
+    /// Reveals the ink up to this fraction of the stroke (0...1). The pointer calls it every frame
+    /// with its own progress, so the line is laid down exactly under the pen tip.
+    var progress: ((Double) -> Void)?
 }
 
 /// One easing for every pen stroke and the pointer that traces it: quick off the mark, long soft landing.
@@ -237,15 +240,30 @@ final class OverlayController {
         }
     }
 
+    /// Fades the marks out. The windows stay (empty and see-through) so the next drawing shows at once:
+    /// a brand-new window takes the window server a moment to put on screen, long enough for a
+    /// stroke to finish unseen and then pop in whole.
     func clear() {
         generation += 1
-        for h in hosts.values {
-            let w = h.window
-            NSAnimationContext.runAnimationGroup({ $0.duration = 0.35; w.animator().alphaValue = 0 },
-                                                 completionHandler: { w.orderOut(nil) })
+        let g = generation
+        for (id, h) in hosts where !fading.contains(id) {
+            fading.insert(id)
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.35; h.window.animator().alphaValue = 0 },
+                                                 completionHandler: { [weak self] in MainActor.assumeIsolated {
+                guard let self, self.generation == g, self.fading.contains(id) else { return }
+                h.view.wipe()
+            } })
         }
-        hosts.removeAll()
     }
+
+    private var fading: Set<CGDirectDisplayID> = []
+    /// When each display's window was created: the window server needs a moment to show a new one.
+    private var born: [CGDirectDisplayID: CFTimeInterval] = [:]
+    private static let showLag = 0.3
+
+    /// Puts the overlay window up early (empty) on the display under `p`, so it is already on screen
+    /// when a mark starts drawing there.
+    func prepare(near p: CGPoint) { _ = host(for: p) }
 
     /// Where the pen starts drawing a mark (global points), so a pointer can be there first.
     static func penStart(_ m: ResolvedMark) -> CGPoint? {
@@ -270,8 +288,9 @@ final class OverlayController {
 
     /// Adds one mark (without clearing the others), starting to draw it after `delay` seconds.
     /// Returns the pen's path in global points so a pointer can trace it in step.
+    /// With `driven`, the ink is revealed only through the returned trace's `progress`, in step with a pointer.
     @discardableResult
-    func add(_ m: ResolvedMark, delay: Double = 0) -> PenTrace? {
+    func add(_ m: ResolvedMark, delay: Double = 0, driven: Bool = false) -> PenTrace? {
         let probe: CGPoint
         switch m.kind {
         case .note: probe = CGEvent(source: nil)?.location ?? .zero
@@ -279,6 +298,14 @@ final class OverlayController {
         default: probe = CGPoint(x: m.rect.midX, y: m.rect.midY)
         }
         guard let h = host(for: probe) else { return nil }
+        // A timed stroke on a window that was only just created would run while it is still hidden,
+        // then pop in whole: hold it until the window is up.
+        var delay = delay
+        var did = CGMainDisplayID(), n: UInt32 = 0
+        CGGetDisplaysWithPoint(probe, 1, &did, &n)
+        if !driven, let t = born[n == 0 ? CGMainDisplayID() : did] {
+            delay += max(0, Self.showLag - (CACurrentMediaTime() - t))
+        }
         let b = h.bounds
         let local = { (p: CGPoint) in CGPoint(x: p.x - b.minX, y: p.y - b.minY) }
         let global = { (p: CGPoint) in CGPoint(x: p.x + b.minX, y: p.y + b.minY) }
@@ -296,28 +323,30 @@ final class OverlayController {
             labelBox = CGRect(x: r.origin.x - 22, y: r.origin.y - 22, width: 44, height: 44)
         case .box:
             pen = PenShape.box(around: r)
-            duration = view.addPen(pen, width: 3, fill: true, delay: delay)
+            duration = view.addPen(pen, width: 3, fill: true, delay: delay, driven: driven)
             labelBox = r.insetBy(dx: -8, dy: -8)
         case .circle:
             pen = PenShape.loop(around: r)
-            duration = view.addPen(pen, width: 4.2, fill: false, delay: delay)
+            duration = view.addPen(pen, width: 4.2, fill: false, delay: delay, driven: driven)
             labelBox = pen.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
         case .underline:
             pen = PenShape.underline(r)
-            duration = view.addPen(pen, width: 4, fill: false, delay: delay)
+            duration = view.addPen(pen, width: 4, fill: false, delay: delay, driven: driven)
             labelBox = r.union(CGRect(origin: pen.last ?? r.origin, size: .zero))
         case .arrow:
             let (shaft, head) = PenShape.arrow(from: r.origin, to: local(m.end ?? m.rect.origin))
             pen = shaft
-            let d1 = view.addPen(shaft, width: 4.2, fill: false, delay: delay)
-            let d2 = view.addPen(head, width: 4.2, fill: false, delay: delay + d1 * 0.9, taper: false)
+            let d1 = view.addPen(shaft, width: 4.2, fill: false, delay: delay, driven: driven)
+            let d2 = view.addPen(head, width: 4.2, fill: false, delay: delay + d1 * 0.9, taper: false, driven: driven, from: 0.85)
             duration = d1 * 0.9 + d2
             labelBox = CGRect(origin: r.origin, size: .zero).insetBy(dx: -10, dy: -10)
         }
         if let label = m.label, !label.isEmpty {
             view.addLabel(label, avoiding: labelBox, delay: delay + duration * 0.75, scale: h.scale)
         }
-        return pen.isEmpty ? nil : PenTrace(points: pen.map(global), duration: duration)
+        let inks = view.takeDriven()
+        let progress: ((Double) -> Void)? = inks.isEmpty ? nil : { e in MarksView.reveal(inks, at: e) }
+        return pen.isEmpty ? nil : PenTrace(points: pen.map(global), duration: duration, progress: progress)
     }
 
     private func host(for p: CGPoint) -> (window: NSWindow, view: MarksView, bounds: CGRect, scale: CGFloat)? {
@@ -325,7 +354,20 @@ final class OverlayController {
         CGGetDisplaysWithPoint(p, 1, &id, &count)
         if count == 0 { id = CGMainDisplayID() }
         let bounds = CGDisplayBounds(id)
-        if let h = hosts[id], h.bounds == bounds { return h }
+        if let h = hosts[id] {
+            if h.bounds == bounds {
+                if fading.remove(id) != nil {
+                    // Reused after a clear: drop the old marks now rather than when the fade ends.
+                    h.view.wipe()
+                    NSAnimationContext.runAnimationGroup({ $0.duration = 0; h.window.animator().alphaValue = 1 })
+                    h.window.alphaValue = 1
+                }
+                return h
+            }
+            h.window.orderOut(nil)
+            hosts[id] = nil
+            fading.remove(id)
+        }
         guard let screen = NSScreen.screens.first(where: {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
         }) else { return nil }
@@ -343,6 +385,7 @@ final class OverlayController {
         window.orderFrontRegardless()
         let h = (window, view, bounds, screen.backingScaleFactor)
         hosts[id] = h
+        born[id] = CACurrentMediaTime()
         return h
     }
 }
@@ -360,6 +403,27 @@ final class MarksView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Masks of strokes added with `driven`, waiting to be handed to their pointer, each with the
+    /// point in the trace (0...1) where it starts.
+    private var pending: [(CAShapeLayer, Double)] = []
+    func takeDriven() -> [(CAShapeLayer, Double)] { defer { pending = [] }; return pending }
+
+    static func reveal(_ inks: [(CAShapeLayer, Double)], at e: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (mask, start) in inks {
+            mask.strokeEnd = CGFloat(max(0, min(1, (e - start) / max(1 - start, 0.0001))))
+        }
+        CATransaction.commit()
+    }
+
+    /// Removes every mark.
+    func wipe() {
+        pending = []
+        layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        subviews.forEach { $0.removeFromSuperview() }
+    }
+
     private func anim(_ key: String, from: Any?, to: Any?, dur: Double, delay: Double, timing: CAMediaTimingFunction = PenEase.timing) -> CABasicAnimation {
         let a = CABasicAnimation(keyPath: key)
         a.fromValue = from
@@ -374,7 +438,8 @@ final class MarksView: NSView {
 
     /// A felt-tip stroke along `pts`, revealed from its start like a pen drawing it. Returns its draw time.
     @discardableResult
-    func addPen(_ pts: [CGPoint], width: CGFloat, fill: Bool, delay: Double, taper: Bool = true) -> Double {
+    func addPen(_ pts: [CGPoint], width: CGFloat, fill: Bool, delay: Double, taper: Bool = true,
+                driven: Bool = false, from start: Double = 0) -> Double {
         guard pts.count > 1 else { return 0 }
         let dur = PenShape.drawTime(pts)
         let center = CGMutablePath()
@@ -419,7 +484,11 @@ final class MarksView: NSView {
         mask.lineCap = .round
         mask.lineJoin = .round
         mask.strokeEnd = 0
-        mask.add(anim("strokeEnd", from: 0, to: 1, dur: dur, delay: delay), forKey: "draw")
+        if driven {
+            pending.append((mask, start))
+        } else {
+            mask.add(anim("strokeEnd", from: 0, to: 1, dur: dur, delay: delay), forKey: "draw")
+        }
         ink.mask = mask
         layer?.addSublayer(ink)
         return dur
