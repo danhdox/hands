@@ -537,15 +537,52 @@ final class ToolHost {
         if let cached = looks[id] { look = cached } else { look = try await capture(id == 0 ? nil : Windows.find(id)).1 }
         let ctx = ActionContext(pid: look.pid, windowID: id == 0 ? nil : id, shot: look.shot, items: look.items)
         let resolved = Agent.resolve(Reply(say: "", marks: marks), ctx: ctx)
-        overlay.color = color
-        overlay.show(resolved)
         let seconds = (args["seconds"] as? NSNumber)?.doubleValue ?? 10
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.overlay.clear() }
-        if let text = args["say"] as? String, !text.isEmpty {
-            if let first = resolved.first(where: { $0.kind != .note }) { hud.point(at: first.anchor) }
-            hud.show("Hands", text, autoHideAfter: seconds)
+        let text = args["say"] as? String ?? ""
+        let s = seat()
+        seats[current]?.hide?.cancel()   // a hide queued by an earlier call mustn't cut the drawing short
+        overlay.clear()
+        overlay.color = s.color
+        // The agent's own pointer goes to each mark and draws it: it glides to where the pen starts,
+        // then traces the stroke as it appears. A visible pointer makes it clear who is pointing at what.
+        let visible = id == 0 || (Windows.find(id)?.onScreen ?? false)
+        for m in resolved {
+            guard visible, m.kind != .note, let start = OverlayController.penStart(m) else { overlay.add(m); continue }
+            s.cursor.move(to: start)
+            s.cursor.say(Self.drawStatus(m))
+            await s.cursor.arrive(limit: 1.0)
+            if let trace = overlay.add(m) {
+                s.cursor.trace(trace.points, duration: trace.duration)
+                try await Task.sleep(nanoseconds: UInt64((trace.duration + 0.12) * 1_000_000_000))
+            } else {
+                s.cursor.tap()
+                try await Task.sleep(nanoseconds: 300_000_000)
+            }
         }
+        let shown = overlay
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { shown.clear() }
+        if !text.isEmpty {
+            if visible, resolved.contains(where: { $0.kind != .note }) {
+                s.cursor.present(title: s.identity.name, text, at: nil, linger: max(seconds, AgentCursor.readingTime(text)))
+            } else {
+                hud.show("Hands", text, autoHideAfter: seconds)
+            }
+        }
+        if visible, text.isEmpty { scheduleCursorHide() }
         return ["text": "Drew \(resolved.count) mark(s) for \(Int(seconds)) s."]
+    }
+
+    /// What the pointer's card says while it draws a mark.
+    static func drawStatus(_ m: ResolvedMark) -> String {
+        let what = m.label.flatMap { $0.isEmpty ? nil : $0 }
+        switch m.kind {
+        case .circle: return what.map { "Circling \($0)" } ?? "Circling this"
+        case .box: return what.map { "Marking \($0)" } ?? "Marking this area"
+        case .underline: return what.map { "Underlining \($0)" } ?? "Underlining this"
+        case .arrow: return what.map { "Pointing at \($0)" } ?? "Pointing here"
+        case .ring: return what.map { "Here: \($0)" } ?? "Here"
+        case .note: return what ?? ""
+        }
     }
 
     private func say(_ args: [String: Any]) async throws -> [String: Any] {

@@ -622,7 +622,7 @@ final class AgentCursor {
     private let arrow: CAShapeLayer
     private let card: NSView
     private let titleLabel = NSTextField(labelWithString: "")
-    private let bodyLabel = NSTextField(wrappingLabelWithString: "")
+    private let bodyText = RevealText()
     private let dot = NSView()
     private let color: NSColor
     let identity: AgentIdentity?
@@ -631,8 +631,19 @@ final class AgentCursor {
     private var cardSheen: NSView?
     private var grabbing = false
     private var needsTransform = false
-    private var typeTimer: Timer?
-    private var timer: Timer?
+    private var link: CADisplayLink?
+    private lazy var linkProxy = LinkProxy { [weak self] in self?.step() }
+    private var lastTick: CFTimeInterval = 0
+    // A pen stroke being traced (Cocoa global points), so the pointer draws the mark it is making.
+    private var tracePts: [CGPoint] = []
+    private var traceLen: [CGFloat] = []
+    private var traceStart: CFTimeInterval = 0
+    private var traceTime: CFTimeInterval = 0
+    // The card eases to its new size instead of jumping.
+    private var cardSize: CGSize = .zero
+    private var cardTarget: CGSize = .zero
+    private var cardVel: CGSize = .zero
+    private var cardHeader: CGFloat = 0
     private var position: CGPoint?          // tip, Cocoa global (bottom-left origin)
     private var goal: CGPoint = .zero
     private var angle: CGFloat = 0          // current lean of the pointer, radians
@@ -671,9 +682,8 @@ final class AgentCursor {
 
         titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         titleLabel.textColor = identity == nil ? .secondaryLabelColor : color.blended(withFraction: 0.25, of: .black) ?? color
-        bodyLabel.font = .systemFont(ofSize: 13, weight: .regular)
-        bodyLabel.textColor = .labelColor
-        bodyLabel.maximumNumberOfLines = 8
+        bodyText.font = .systemFont(ofSize: 13, weight: .regular)
+        bodyText.textColor = .labelColor
         dot.wantsLayer = true
         dot.layer?.backgroundColor = color.cgColor
         dot.layer?.cornerRadius = 3.5
@@ -702,7 +712,7 @@ final class AgentCursor {
         sheen.autoresizingMask = [.width, .height]
         v.addSubview(sheen)
         shell.addSubview(v)
-        [dot, titleLabel, bodyLabel].forEach(shell.addSubview)
+        [dot, titleLabel, bodyText].forEach(shell.addSubview)
         card = shell
         cardBlur = v
         cardSheen = sheen
@@ -737,23 +747,12 @@ final class AgentCursor {
         startTimer()
     }
 
-    /// Shows the text being typed in the pointer's card, character by character.
+    /// Shows the text being typed in the pointer's card, word by word, in the time the typing takes.
     func typeOut(_ text: String) {
-        typeTimer?.invalidate()
-        let chars = Array(text.prefix(80))
-        guard !chars.isEmpty else { return }
-        var n = 0
-        let step = min(0.03, 0.6 / Double(chars.count))
-        let t = Timer(timeInterval: step, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self else { timer.invalidate(); return }
-                n += 1
-                self.layoutCard(title: nil, body: "Typing “" + String(chars.prefix(n)) + (n < chars.count ? "▍" : "”"), maxLines: 2)
-                if n >= chars.count { timer.invalidate() }
-            }
-        }
-        RunLoop.main.add(t, forMode: .common)
-        typeTimer = t
+        let shown = String(text.prefix(80)) + (text.count > 80 ? "…" : "")
+        guard !shown.isEmpty else { return }
+        layoutCard(title: nil, body: "Typing “" + shown + "”", maxLines: 2,
+                   duration: max(0.35, AgentCursor.typeOutTime(text)))
     }
 
     var isVisible: Bool { position != nil }
@@ -761,7 +760,6 @@ final class AgentCursor {
     /// A one-line status while working.
     /// The badge already says who this is, so the card shows only what it's doing.
     func say(_ text: String) {
-        typeTimer?.invalidate()   // a new step's words replace any typing still being shown
         layoutCard(title: nil, body: text, maxLines: 2)
     }
 
@@ -792,36 +790,72 @@ final class AgentCursor {
         max(5, Double(text.split(separator: " ").count) / 3.0 + 2.5)
     }
 
-    private func layoutCard(title: String?, body: String, maxLines: Int) {
+    private func layoutCard(title: String?, body: String, maxLines: Int, duration: Double? = nil) {
         guard !body.isEmpty else { card.isHidden = true; return }
         let maxW: CGFloat = 260
-        bodyLabel.maximumNumberOfLines = maxLines
-        bodyLabel.stringValue = body
-        let bounds = (body as NSString).boundingRect(with: CGSize(width: maxW, height: 1000), options: [.usesLineFragmentOrigin],
-                                                     attributes: [.font: bodyLabel.font!])
-        let lineH = ceil(bodyLabel.font!.boundingRectForFont.height)
-        let bodyH = min(ceil(bounds.height) + 2, lineH * CGFloat(maxLines))
-        let bodyW = min(maxW, ceil(bounds.width) + 6)
+        let fits = bodyText.measure(body, width: maxW, maxLines: maxLines)
+        let bodyW = min(maxW, fits.width + 2), bodyH = fits.height
         let pad: CGFloat = 12
-        let headerH: CGFloat = title == nil ? 0 : 17
+        cardHeader = title == nil ? 0 : 17
         titleLabel.stringValue = title ?? ""
         titleLabel.sizeToFit()
         titleLabel.isHidden = title == nil
         dot.isHidden = title == nil || identity != nil
         let w = max(bodyW, title == nil ? 0 : titleLabel.frame.width + 14) + pad * 2
-        let h = bodyH + headerH + pad * 2 - 4
-        bodyLabel.frame = NSRect(x: pad, y: pad - 3, width: bodyW, height: bodyH)
-        dot.frame = NSRect(x: pad, y: h - pad - 9, width: 7, height: 7)
-        titleLabel.frame = NSRect(x: identity == nil ? pad + 12 : pad, y: h - pad - 13, width: titleLabel.frame.width + 4, height: 15)
+        let h = bodyH + cardHeader + pad * 2 - 2
+        bodyText.frame.size = CGSize(width: maxW, height: bodyH + 4)
+        let first = card.isHidden
+        bodyText.set(body, width: maxW, maxLines: maxLines, duration: duration)
+        cardTarget = CGSize(width: w, height: h)
+        if first {
+            cardSize = cardTarget
+            cardVel = .zero
+            card.isHidden = false
+            card.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.22; card.animator().alphaValue = 1 }
+        }
+        applyCard()
+        startTimer()
+    }
+
+    /// Places the card and its contents for the card's current (easing) size.
+    private func applyCard() {
+        let w = cardSize.width, h = cardSize.height
+        let pad: CGFloat = 12
         let x = cardOnLeft ? tip.x - 14 - w : tip.x + (identity == nil ? 18 : 38)
         card.frame = NSRect(x: x, y: cardAbove ? tip.y + 16 : tip.y - 22 - h, width: w, height: h)
         cardBlur?.frame = NSRect(x: 0, y: 0, width: w, height: h)
         cardSheen?.frame = NSRect(x: 0, y: 0, width: w, height: h)
-        if card.isHidden {
-            card.isHidden = false
-            card.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; card.animator().alphaValue = 1 }
-        }
+        bodyText.frame.origin = CGPoint(x: pad, y: h - pad - cardHeader - bodyText.frame.height + 3)
+        dot.frame = NSRect(x: pad, y: h - pad - 9, width: 7, height: 7)
+        titleLabel.frame = NSRect(x: identity == nil ? pad + 12 : pad, y: h - pad - 13, width: titleLabel.frame.width + 4, height: 15)
+    }
+
+    /// Follows a pen stroke (global CoreGraphics points) over `duration`, with the pen's easing,
+    /// so the pointer draws the mark as it appears.
+    func trace(_ points: [CGPoint], duration: Double) {
+        guard points.count > 1, position != nil else { return }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        tracePts = points.map { CGPoint(x: $0.x, y: primaryHeight - $0.y) }
+        var run: CGFloat = 0
+        traceLen = [0]
+        for (a, b) in zip(tracePts, tracePts.dropFirst()) { run += hypot(b.x - a.x, b.y - a.y); traceLen.append(run) }
+        traceStart = CACurrentMediaTime()
+        traceTime = duration
+        goal = tracePts.last!
+        glideTime = 0
+        startTimer()
+    }
+
+    private func tracePoint(_ e: Double) -> CGPoint {
+        let total = traceLen.last ?? 0
+        let want = CGFloat(e) * total
+        var lo = 0, hi = traceLen.count - 1
+        while hi - lo > 1 { let mid = (lo + hi) / 2; if traceLen[mid] < want { lo = mid } else { hi = mid } }
+        let seg = max(traceLen[hi] - traceLen[lo], 0.0001)
+        let f = (want - traceLen[lo]) / seg
+        let a = tracePts[lo], b = tracePts[hi]
+        return CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
     }
 
     private func appear(at p: CGPoint) {
@@ -837,12 +871,16 @@ final class AgentCursor {
 
     /// Glides to a point (global CoreGraphics coordinates, top-left origin).
     /// Seconds until the pointer finishes its current glide.
-    var arrival: TimeInterval { max(0, glideStart + glideTime - CACurrentMediaTime()) }
+    var arrival: TimeInterval {
+        let now = CACurrentMediaTime()
+        return max(0, glideStart + glideTime - now, tracePts.isEmpty ? 0 : traceStart + traceTime - now)
+    }
 
     func move(to cgPoint: CGPoint) {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let target = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)
-        if position != nil, hypot(target.x - goal.x, target.y - goal.y) < 1 { return }
+        if position != nil, tracePts.isEmpty, hypot(target.x - goal.x, target.y - goal.y) < 1 { return }
+        tracePts = []
         goal = target
         if position == nil {
             let m = NSEvent.mouseLocation
@@ -876,11 +914,14 @@ final class AgentCursor {
         bend = CGPoint(x: p.x + dx / 2 + nx * bow, y: p.y + dy / 2 + ny * bow)
     }
 
+    /// Runs `step` on every display refresh while something is moving, paused at rest.
     private func startTimer() {
-        guard timer == nil else { return }
-        let t = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        if let link { link.isPaused = false; return }
+        guard let view = panel.contentView else { return }
+        let l = view.displayLink(target: linkProxy, selector: #selector(LinkProxy.tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+        lastTick = CACurrentMediaTime()
     }
 
     /// Waits until the pointer has glided to where it was sent (at most `limit` seconds).
@@ -904,8 +945,9 @@ final class AgentCursor {
 
     func hide() {
         hideWork?.cancel()
-        timer?.invalidate()
-        timer = nil
+        link?.invalidate()
+        link = nil
+        tracePts = []
         guard position != nil else { return }
         position = nil
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; panel.animator().alphaValue = 0 },
@@ -919,30 +961,65 @@ final class AgentCursor {
     private func step() {
         guard var p = position else { return }
         let now = CACurrentMediaTime()
-        let moving = p != goal
-        if moving {
+        let dt = max(1.0 / 240, min(1.0 / 20, now - lastTick))
+        lastTick = now
+        let cardMoving = easeCard(dt)
+        var moving = p != goal || !tracePts.isEmpty
+        if !tracePts.isEmpty {
+            let u = traceTime <= 0 ? 1 : (now - traceStart) / traceTime
+            let next = u >= 1 ? tracePts.last! : tracePoint(PenEase.value(u))
+            velocity = CGPoint(x: (next.x - p.x) / dt, y: (next.y - p.y) / dt)
+            p = next
+            if u >= 1 { tracePts = []; goal = p }
+            position = p
+            place()
+        } else if moving {
             let u = glideTime <= 0 ? 1 : min(1, (now - glideStart) / glideTime)
             let e = u * u * u * (10 - 15 * u + 6 * u * u)         // minimum-jerk easing
             let k = 1 - e
             let next = u >= 1 ? goal : CGPoint(x: k * k * from.x + 2 * k * e * bend.x + e * e * goal.x,
                                                 y: k * k * from.y + 2 * k * e * bend.y + e * e * goal.y)
-            velocity = CGPoint(x: (next.x - p.x) * 120, y: (next.y - p.y) * 120)
+            velocity = CGPoint(x: (next.x - p.x) / dt, y: (next.y - p.y) / dt)
             p = next
             position = p
             place()
         } else {
             velocity = .zero
         }
+        moving = moving || p != goal
         // A slight lean into horizontal travel, settling upright at rest. Never a spin.
-        let target = max(-0.2, min(0.2, -velocity.x / 4000))
+        let target = max(-0.16, min(0.16, -velocity.x / 5000))
         let delta = target - angle
-        guard moving || abs(delta) > 0.002 || needsTransform else { return }
+        let leaning = abs(delta) > 0.002
+        if !moving && !leaning && !needsTransform && !cardMoving {
+            link?.isPaused = true
+            return
+        }
+        guard moving || leaning || needsTransform else { return }
         needsTransform = false
-        angle += delta * 0.18
+        angle += delta * CGFloat(1 - exp(-dt * 14))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         arrow.setAffineTransform(CGAffineTransform(rotationAngle: angle).scaledBy(x: grabbing ? 0.86 : 1, y: grabbing ? 0.86 : 1))
         CATransaction.commit()
+    }
+
+    /// Springs the card toward its wanted size (critically damped: no wobble). True while still moving.
+    private func easeCard(_ dt: Double) -> Bool {
+        guard !card.isHidden, cardSize != cardTarget else { return false }
+        let k: CGFloat = 520, c: CGFloat = 2 * sqrt(k)
+        let t = CGFloat(dt)
+        var w = cardSize.width, h = cardSize.height
+        cardVel.width += (k * (cardTarget.width - w) - c * cardVel.width) * t
+        cardVel.height += (k * (cardTarget.height - h) - c * cardVel.height) * t
+        w += cardVel.width * t
+        h += cardVel.height * t
+        if abs(cardTarget.width - w) < 0.3, abs(cardTarget.height - h) < 0.3, abs(cardVel.width) + abs(cardVel.height) < 4 {
+            w = cardTarget.width; h = cardTarget.height; cardVel = .zero
+        }
+        cardSize = CGSize(width: w, height: h)
+        applyCard()
+        return true
     }
 
     private func place() {
@@ -952,12 +1029,12 @@ final class AgentCursor {
         let left = (screen?.visibleFrame.maxX ?? .greatestFiniteMagnitude) - p.x < 300
         if left != cardOnLeft {
             cardOnLeft = left
-            if !card.isHidden { card.frame.origin.x = left ? tip.x - 14 - card.frame.width : tip.x + (identity == nil ? 18 : 38) }
+            if !card.isHidden { applyCard() }
         }
         let above = p.y - (screen?.visibleFrame.minY ?? -.greatestFiniteMagnitude) < max(card.frame.height, 60) + 40
         if above != cardAbove {
             cardAbove = above
-            if !card.isHidden { card.frame.origin.y = above ? tip.y + 16 : tip.y - 22 - card.frame.height }
+            if !card.isHidden { applyCard() }
         }
         panel.setFrameOrigin(CGPoint(x: p.x - tip.x, y: p.y - tip.y))
     }
@@ -1041,4 +1118,11 @@ fileprivate final class EarlyRunner {
             }
         }
     }
+}
+
+/// Forwards display-link ticks to a Swift closure (CADisplayLink needs an Objective-C target).
+final class LinkProxy: NSObject {
+    private let fire: @MainActor () -> Void
+    init(_ fire: @escaping @MainActor () -> Void) { self.fire = fire }
+    @objc func tick(_ link: CADisplayLink) { MainActor.assumeIsolated { fire() } }
 }
