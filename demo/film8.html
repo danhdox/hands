@@ -1,0 +1,50 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0d0e10}
+#bg{position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 40%,#23262c 0%,#121316 60%,#0b0c0e 100%)}
+#stage{position:absolute;left:0;top:0;width:6880px;height:2880px;transform-origin:0 0;will-change:transform}
+#shot{position:absolute;inset:0;width:6880px;height:2880px;border-radius:56px;box-shadow:0 60px 160px rgba(0,0,0,.55),0 0 0 2px rgba(255,255,255,.06)}
+</style></head>
+<body><div id="bg"></div><div id="stage"><img id="shot"></div>
+<script>
+// Real take (rec4): Claude, through Hands, tests a signup form in the background, finds that
+// + addresses are rejected, circles the cause in the code, fixes it and checks again.
+// Edit list: [output start, source start, source end, speed]
+const SEG = [
+  [0,     5.5, 19.5, 1],   // fill, submit, error, underline, circle + caption
+  [14.0, 19.5, 31.5, 1],   // pointer to code, oval on the regex, fix lands, "+ now allowed"
+  [26.0, 31.5, 36.0, 3],   // reload, compressed
+  [27.5, 36.0, 45.5, 1],   // refill, submit, success circled
+];
+const END = 37.0;
+function src(t){ let s=SEG[0]; for(const g of SEG) if(t>=g[0]) s=g; return Math.min(s[2], s[1]+(t-s[0])*s[3]); }
+
+// Camera keys in source pixels: [t, centreX, centreY, viewWidth]
+const FORM=[1720,1010,2300], FORM_T=[1720,1080,1750], CODE=[4380,2180,2300], CODE_T=[4330,2220,1750],
+      WIDE=[3440,1440,7600], MID=[3060,1600,4800], OK=[1720,1180,1800];
+const K = [
+  [0,...WIDE],[0.8,...WIDE],[2.6,...FORM],[4.8,...FORM],[6.2,...FORM_T],[13.4,...FORM_T],
+  [14.4,...MID],[15.4,...CODE],[16.6,...CODE_T],[24.6,...CODE_T],
+  [25.6,...MID],[26.8,...FORM],[29.4,...FORM],[30.4,...OK],[34.6,...OK],[36.6,...WIDE],[END,...WIDE],
+];
+const ease = x => x<.5 ? 4*x*x*x : 1-Math.pow(-2*x+2,3)/2;
+function cam(t){
+  let i=0; while(i<K.length-2 && t>=K[i+1][0]) i++;
+  const a=K[i], b=K[i+1], u=ease(Math.min(1,Math.max(0,(t-a[0])/(b[0]-a[0]))));
+  // interpolate zoom in log space so push-ins feel even
+  const w=Math.exp(Math.log(a[3])+(Math.log(b[3])-Math.log(a[3]))*u);
+  return [a[1]+(b[1]-a[1])*u, a[2]+(b[2]-a[2])*u, w];
+}
+const img=document.getElementById('shot'), stage=document.getElementById('stage');
+let cur=-1;
+window.render = async t => {
+  const f = Math.min(1414, Math.max(0, Math.round(src(t)*30)));
+  if (f!==cur){ cur=f; img.src=`.frames/f8/f${String(f).padStart(6,'0')}.jpg`; await img.decode(); }
+  const [cx,cy,w]=cam(t), s=1920/w, h=w*9/16;
+  stage.style.transform=`translate(${-(cx-w/2)*s}px,${-(cy-h/2)*s}px) scale(${s})`;
+  // corner radius only reads on the wide shots
+  img.style.borderRadius = `${Math.max(0, (w-3000)/4600)*56}px`;
+};
+window.ready = true;
+</script></body></html>
