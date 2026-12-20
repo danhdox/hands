@@ -68,3 +68,16 @@ node render.js . demo.html --snap 31 1920 1080 30 5.5 11.2 19.9   # stills to ch
     python3 sound5.py score5.wav
     mkdir -p .frames && FRAMEDIR=.frames SUB=3 nice -n 19 node render.js . film5.html hands-brand.mp4 15.5 1920 1080 30
     ffmpeg -i hands-brand.mp4 -i score5.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k -shortest hands-brand-sound.mp4
+
+## `devapp/`: the developer promo (`hands-devs.mp4`, 28 s)
+These are real agents on a real desktop, not a code-rendered film. Codex and Claude Code each drive their own app through Hands at the same time, while Xcode and Chrome stay in the background.
+
+- **Codex in Xcode:** it presses Run on `ios/Packlist`, which ships with a planted `isDone` compile error. It reads the error, fixes the file and runs the app again until Xcode says it's running.
+- **Claude Code in Chrome:** it tests `web/index.html`, served with `python3 -m http.server 5173`. The signup form's email check rejects `+` addresses. Claude fills the form, hits the error, circles it with `hands_draw` and explains it with `hands_say`.
+
+Setup:
+- `xcodegen generate` in `ios/`.
+- Make a simulator named "Hands Demo iPhone" and set it as Xcode's run destination: `set active run destination` from AppleScript, so the device menu never appears on camera.
+- Open Chrome with a clean `--user-data-dir` so no bookmarks show.
+
+Record with `Hands --record <dir> --apps "Xcode,Google Chrome" --desktop --fps 24`. The cut script is `promo_cut.sh` in the evidence workspace. Reset `ContentView.swift` to `isDone` before each take.

@@ -1,0 +1,17 @@
+name: Packlist
+options:
+  bundleIdPrefix: dev.handsdemo
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Packlist:
+    type: application
+    platform: iOS
+    sources: [Packlist]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.handsdemo.packlist
+        CODE_SIGNING_ALLOWED: NO
+        SWIFT_VERSION: "5.0"

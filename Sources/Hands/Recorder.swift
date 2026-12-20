@@ -19,12 +19,23 @@ enum EvidenceRecorder {
             do {
                 func filter() async throws -> (SCContentFilter, SCDisplay) {
                     let content = try await SCShareableContent.excludingDesktopWindows(!desktop, onScreenWindowsOnly: true)
-                    let first = content.windows.first { w in
+                    // The display holding the biggest on-screen window of the named apps (not just the first
+                    // listed, which can be a stray panel parked off-screen or on another display).
+                    let first = content.windows.filter { w in
                         let n = (w.owningApplication?.applicationName ?? "").lowercased()
-                        return n != "hands" && wanted.contains(n) && w.windowLayer == 0
-                    }
-                    let display = first.flatMap { f in content.displays.first { $0.frame.intersects(f.frame) } }
-                        ?? content.displays.first { $0.displayID == CGMainDisplayID() } ?? content.displays[0]
+                        return n != "hands" && wanted.contains(n) && w.windowLayer == 0 && w.isOnScreen
+                            && content.displays.contains { $0.frame.intersects(w.frame) }
+                    }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+                    // The main display whenever one of the named apps has a window there; another display only
+                    // when they have none on the main one (so a big window elsewhere never pulls the film away).
+                    let mainDisplay = content.displays.first { $0.displayID == CGMainDisplayID() }
+                    let onMain = mainDisplay.map { m in content.windows.contains { w in
+                        let n = (w.owningApplication?.applicationName ?? "").lowercased()
+                        return n != "hands" && wanted.contains(n) && w.windowLayer == 0 && w.isOnScreen && m.frame.intersects(w.frame)
+                    } } ?? false
+                    let display = (onMain ? mainDisplay : nil)
+                        ?? first.flatMap { f in content.displays.first { $0.frame.intersects(f.frame) } }
+                        ?? mainDisplay ?? content.displays[0]
                     // --desktop: the wallpaper too (only its window, not the Dock, menu bar or desktop icons),
                     // so the film shows a real Mac instead of windows floating on black.
                     let windows = content.windows.filter { w in

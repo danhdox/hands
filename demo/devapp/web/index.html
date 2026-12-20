@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Packlist · Sign up</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#16181d; --muted:#6b7280; --line:#e5e7eb; --accent:#2f6f4f; --bad:#c2410c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color:var(--ink); background:#f6f5f1; }
+  header { padding:20px 32px; display:flex; align-items:center; gap:10px; font-weight:650; }
+  header span { width:22px; height:22px; border-radius:6px; background:var(--accent); display:inline-block; }
+  main { max-width:420px; margin:48px auto; background:#fff; border:1px solid var(--line); border-radius:14px; padding:32px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  p.sub { margin:0 0 24px; color:var(--muted); }
+  label { display:block; font-size:14px; font-weight:600; margin:16px 0 6px; }
+  input { width:100%; font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+  input:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  button { margin-top:24px; width:100%; font:inherit; font-weight:600; padding:11px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  .error { color:var(--bad); font-size:14px; margin-top:6px; min-height:21px; }
+  .ok { color:var(--accent); font-weight:600; margin-top:16px; min-height:24px; }
+</style>
+</head>
+<body>
+<header><span></span>Packlist</header>
+<main>
+  <h1>Create your account</h1>
+  <p class="sub">Plan trips and share packing lists with your group.</p>
+  <form id="f" novalidate>
+    <label for="name">Name</label>
+    <input id="name" name="name" autocomplete="off">
+    <label for="email">Email</label>
+    <input id="email" name="email" autocomplete="off">
+    <div class="error" id="emailError" role="alert"></div>
+    <button type="submit">Create account</button>
+    <div class="ok" id="ok" role="status"></div>
+  </form>
+</main>
+<script>
+  // Bug: the pattern has no "+" in the local part, so plus-addressed emails are rejected.
+  const EMAIL = /^[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+  document.getElementById('f').addEventListener('submit', e => {
+    e.preventDefault();
+    const email = document.getElementById('email').value.trim();
+    const err = document.getElementById('emailError');
+    const ok = document.getElementById('ok');
+    ok.textContent = '';
+    if (!EMAIL.test(email)) { err.textContent = 'Enter a valid email address.'; return; }
+    err.textContent = '';
+    ok.textContent = 'Account created. Check your inbox.';
+  });
+</script>
+</body>
+</html>
