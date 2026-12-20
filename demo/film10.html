@@ -1,0 +1,43 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0d0e10}
+#bg{position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 40%,#23262c 0%,#121316 60%,#0b0c0e 100%)}
+#stage{position:absolute;left:0;top:0;width:6880px;height:2880px;transform-origin:0 0;will-change:transform}
+#shot{position:absolute;inset:0;width:6880px;height:2880px;border-radius:56px;box-shadow:0 60px 160px rgba(0,0,0,.55),0 0 0 2px rgba(255,255,255,.06)}
+</style></head>
+<body><div id="bg"></div><div id="stage"><img id="shot"></div>
+<script>
+// Practical take: an agent logs three December receipts from Preview into a Numbers
+// expenses sheet, in the background, at real speed. Idle gaps and one missed click are cut.
+// Edit list: [output start, source start]; each segment plays at 1x until the next.
+const SEG = [[0,1.8],[15.4,23.72],[16.6,27.6],[30.6,43.6],[41.0,56.6]];
+const END = 47.6;
+function src(t){ let i=0; while(i<SEG.length-1 && t>=SEG[i+1][0]) i++; return SEG[i][1] + (t-SEG[i][0]); }
+
+// Camera keys in source pixels: [t, centreX, centreY, viewWidth]
+const WIDE=[2160,1260,4300], RCPT=[1660,1180,2320], NUM=[3200,1000,2000], TOT=[3450,1060,2300];
+const K = [
+  [0,...WIDE],[0.5,...WIDE],[1.8,...RCPT],[8.8,...RCPT],[9.6,...NUM],[15.39,...NUM],[15.4,...RCPT],[21.6,...RCPT],
+  [22.3,...NUM],[29.3,...NUM],[29.9,...RCPT],[35.2,...RCPT],[35.8,...NUM],[40.9,...NUM],[41.6,...TOT],[45.4,...TOT],[46.6,...WIDE],[END,...WIDE],
+];
+const ease = x => x<.5 ? 4*x*x*x : 1-Math.pow(-2*x+2,3)/2;
+function cam(t){
+  let i=0; while(i<K.length-2 && t>=K[i+1][0]) i++;
+  const a=K[i], b=K[i+1], u=ease(Math.min(1,Math.max(0,(t-a[0])/(b[0]-a[0]))));
+  // interpolate zoom in log space so push-ins feel even
+  const w=Math.exp(Math.log(a[3])+(Math.log(b[3])-Math.log(a[3]))*u);
+  return [a[1]+(b[1]-a[1])*u, a[2]+(b[2]-a[2])*u, w];
+}
+const img=document.getElementById('shot'), stage=document.getElementById('stage');
+let cur=-1;
+window.render = async t => {
+  const f = Math.min(1972, Math.max(0, Math.round(src(t)*30)));
+  if (f!==cur){ cur=f; img.src=`.frames/f10/f${String(f).padStart(6,'0')}.jpg`; await img.decode(); }
+  const [cx,cy,w]=cam(t), s=1920/w, h=w*9/16;
+  stage.style.transform=`translate(${-(cx-w/2)*s}px,${-(cy-h/2)*s}px) scale(${s})`;
+  // corner radius only reads on the wide shots
+  img.style.borderRadius = `${Math.max(0, (w-3000)/4600)*56}px`;
+};
+window.ready = true;
+</script></body></html>
