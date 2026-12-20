@@ -435,7 +435,15 @@ final class ToolHost {
                                                             label: ActionFeedback.label(for: action, in: ctx))
                 }
                 do {
-                    let res = try await ActionRunner.perform(action, in: ctx, dryRun: dryRun)
+                    let res: String
+                    if !dryRun, action.type == "click" || action.type == "double_click", action.element == nil,
+                       let x = action.x, let y = action.y, let app = appName, SimulatorTouch.handles(app: app),
+                       let w = ctx.windowID.flatMap({ Windows.find($0) }) {
+                        res = try SimulatorTouch.tap(windowTitle: w.title, shot: ctx.shot, x: x, y: y,
+                                                     double: action.type == "double_click")
+                    } else {
+                        res = try await ActionRunner.perform(action, in: ctx, dryRun: dryRun)
+                    }
                     notes.append(res)
                     pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: shown, beforeShot: ctx.shot.url.path, result: res, error: nil))
                     if !dryRun {
@@ -625,7 +633,7 @@ enum MCPBridge {
              "inputSchema": ["type": "object", "properties": [:]]],
             ["name": "hands_look", "description": "Mac computer use: screenshot any app window (even covered or on another desktop) or the display, plus its clickable elements with ids. Use instead of a full-screen screenshot.",
              "inputSchema": ["type": "object", "properties": target]],
-            ["name": "hands_act", "description": "Mac computer use: click, type and operate any app window in the background without moving the user's mouse or taking focus: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait, plus select (pick words in a text area) and format (bold/italic/plain in TextEdit), which work where background drags and greyed menus don't. A menu item greyed out in the background (Xcode's Product > Build, for one) usually has a toolbar button that still works (Xcode's Run button builds and runs); web form fields take set_value when typing doesn't reach them. Automatically returns a fresh screenshot and updated element ids after the actions run — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; batch multiple actions in one call whenever possible. Coordinates are pixels of the latest screenshot of that window.",
+            ["name": "hands_act", "description": "Mac computer use: click, type and operate any app window in the background without moving the user's mouse or taking focus: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait, plus select (pick words in a text area) and format (bold/italic/plain in TextEdit), which work where background drags and greyed menus don't. A menu item greyed out in the background (Xcode's Product > Build, for one) usually has a toolbar button that still works (Xcode's Run button builds and runs); web form fields take set_value when typing doesn't reach them. In an iPhone simulator window (Device Hub or Simulator), click or double_click at x,y on the phone's screen to tap the device; one tap per call, then check the returned screenshot. Automatically returns a fresh screenshot and updated element ids after the actions run — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; batch multiple actions in one call whenever possible. Coordinates are pixels of the latest screenshot of that window.",
              "inputSchema": ["type": "object", "required": ["actions"],
                              "properties": target.merging([
                                 "actions": ["type": "array", "items": actionSchema],

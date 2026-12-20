@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// captured, so evidence films never show the user's other windows. Apps that start during the
 /// recording (a second Hands running a task) are picked up within a second.
 enum EvidenceRecorder {
-    static func run(dir: String, fps: Double, apps: [String], desktop: Bool = false) -> Never {
+    static func run(dir: String, fps: Double, apps: [String], desktop: Bool = false, titles: [String] = []) -> Never {
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let wanted = Set(apps.map { $0.lowercased() } + ["hands"])
@@ -40,7 +40,11 @@ enum EvidenceRecorder {
                     // so the film shows a real Mac instead of windows floating on black.
                     let windows = content.windows.filter { w in
                         let n = (w.owningApplication?.applicationName ?? "").lowercased()
-                        if wanted.contains(n) { return true }
+                        if n == "hands" { return true }
+                        // --titles: only those windows of the named apps (keeps other windows of the same app out of the film).
+                        if wanted.contains(n) {
+                            return titles.isEmpty || titles.contains { (w.title ?? "").localizedCaseInsensitiveContains($0) }
+                        }
                         return desktop && w.windowLayer < -1000 && (n == "wallpaper" || n == "dock")
                             && w.frame.width >= display.frame.width * 0.9
                     }

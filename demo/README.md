@@ -81,3 +81,13 @@ Setup:
 - Open Chrome with a clean `--user-data-dir` so no bookmarks show.
 
 Record with `Hands --record <dir> --apps "Xcode,Google Chrome" --desktop --fps 24`. The cut script is `promo_cut.sh` in the evidence workspace. Reset `ContentView.swift` to `isDone` before each take.
+
+## `film6.html`: the developer launch film (`hands-devs-film.mp4`, 42 s)
+A designed film built around three real takes; no screen is mocked.
+- **Codex in Xcode:** fixes the build.
+- **Claude Code in Chrome:** finds the signup bug.
+- **Claude Code on the iPhone simulator:** taps through Packlist and confirms the counter, using Hands' new simulator taps.
+
+The takes play as planes on a pale field with a dot grid and graphite hairlines. Hands' pointer opens and closes the film, and one circle carries each cut: Claude's drawn circle becomes the ring on Xcode's error marker, which becomes the iPhone's first checkbox.
+
+Frames come from the recordings, cropped per window into `.frames/f6/` (ignored by git). Render it with `SUB=3 node render.js . film6.html out.mp4 41.8 1920 1080 30`. The iPhone take was recorded with `--apps "Device Hub" --titles "Hands Demo"` so that only the demo simulator window is captured.

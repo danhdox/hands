@@ -1,0 +1,255 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- Hands launch film: real takes of Claude Code and Codex (recorded through Hands) floating in a designed field.
+     The circle carries every cut: Claude's drawn circle -> Xcode's error marker -> the iPhone's checkboxes.
+     render: SUB=6 node render.js . film6.html hands-launch-devs.mp4 41 1920 1080 30 -->
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #ECEAE5; }
+  #stage { position: absolute; inset: 0; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 45%, #F2F0EC 0%, #E7E4DE 70%, #DCD8D1 100%); }
+  #board { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+  .plane { position: absolute; border-radius: 14px; overflow: hidden; background: #fff;
+    box-shadow: 0 2px 0 rgba(0,0,0,.04), 0 30px 70px rgba(30,28,24,.20), 0 0 0 1px rgba(20,20,20,.06); transform-origin: 50% 50%; }
+  .plane img { display: block; width: 100%; height: 100%; }
+  #ipnote { border-radius: 20px; box-shadow: 0 10px 30px rgba(30,28,24,.18); }
+  #ip { border-radius: 92px; background: transparent; box-shadow: 0 30px 70px rgba(30,28,24,.22); }
+  svg { position: absolute; overflow: visible; }
+  .hair { fill: none; stroke: #1C1C1E; vector-effect: non-scaling-stroke; }
+  #screen { position: absolute; inset: 0; pointer-events: none; }
+  .agent { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+  .agent svg.arrow { position: absolute; left: 0; top: 0; overflow: visible; }
+  .agent img { position: absolute; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+</style></head>
+<body><div id="stage">
+  <div id="board">
+    <svg id="grid" style="left:-4000px;top:-3000px" width="8000" height="6000" viewBox="-4000 -3000 8000 6000"></svg>
+    <svg id="under" style="left:-4000px;top:-3000px" width="8000" height="6000" viewBox="-4000 -3000 8000 6000"></svg>
+    <div class="plane" id="xc"><img></div>
+    <div class="plane" id="ch"><img></div>
+    <div class="plane" id="ip"><img></div>
+    <div class="plane" id="ipnote"><img src=".frames/f6/ipnote.jpg"></div>
+    <svg id="over" style="left:-4000px;top:-3000px" width="8000" height="6000" viewBox="-4000 -3000 8000 6000"></svg>
+  </div>
+  <svg id="screen" width="1920" height="1080" viewBox="0 0 1920 1080"></svg>
+</div>
+<script src="node_modules/gsap/dist/gsap.min.js"></script>
+<script>
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const NS = 'http://www.w3.org/2000/svg';
+const mk = (parent, tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+
+// ---------- the shipped pointer shape (PointerShape in the app)
+const OUTLINE = [[2, 2], [19.5, 8.2], [11.4, 11.4], [8.2, 19.5]], RADII = [1.5, 2.4, 2.5, 2.4];
+function roundedPath(pts, radii) {
+  const n = pts.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const s = mid(pts[n - 1], pts[0]);
+  let d = `M${s[0].toFixed(2)} ${s[1].toFixed(2)}`;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    const v1 = [a[0] - p[0], a[1] - p[1]], v2 = [b[0] - p[0], b[1] - p[1]];
+    const l1 = Math.hypot(...v1), l2 = Math.hypot(...v2);
+    const u1 = [v1[0] / l1, v1[1] / l1], u2 = [v2[0] / l2, v2[1] / l2];
+    const ang = Math.acos(clamp(u1[0] * u2[0] + u1[1] * u2[1], -1, 1));
+    const t = radii[i] / Math.tan(ang / 2);
+    const A = [p[0] + u1[0] * t, p[1] + u1[1] * t], B = [p[0] + u2[0] * t, p[1] + u2[1] * t];
+    const cross = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]);
+    d += ` L${A[0].toFixed(2)} ${A[1].toFixed(2)} A${radii[i].toFixed(2)} ${radii[i].toFixed(2)} 0 0 ${cross > 0 ? 1 : 0} ${B[0].toFixed(2)} ${B[1].toFixed(2)}`;
+  }
+  return d + ' Z';
+}
+const PATH = roundedPath(OUTLINE, RADII);
+const AG = { claude: { c: '#D97757', m: 'Claude' }, codex: { c: '#8E9BFF', m: 'Codex' }, you: { c: '#1C1C1E', m: null } };
+
+// ---------- world layout (world px; planes are the real takes at their extracted size)
+const P = {
+  xc: { x: -1250, y: -40, w: 1408, h: 1023, dir: 'xc' },
+  ch: { x: 330, y: -80, w: 1320, h: 1116, dir: 'ch' },
+  ip: { x: 1560, y: 40, w: 630, h: 1290, dir: 'ip' },
+};
+const W = (k, lx, ly) => [P[k].x - P[k].w / 2 + lx, P[k].y - P[k].h / 2 + ly];   // plane-local -> world
+for (const k in P) { const e = document.getElementById(k); Object.assign(e.style, { left: (P[k].x - P[k].w / 2) + 'px', top: (P[k].y - P[k].h / 2) + 'px', width: P[k].w + 'px', height: P[k].h + 'px' }); P[k].el = e; P[k].img = e.querySelector('img'); }
+
+// Key points, read off the real frames
+const CH_CIRCLE = W('ch', 553, 627), CH_NOTE = W('ch', 700, 700);
+const XC_ERR = W('xc', 896, 390), XC_LINE = [W('xc', 330, 402), W('xc', 1190, 402)], XC_RUN = W('xc', 249, 33), XC_FOCUS = W('xc', 640, 300);
+const IP_ROWS = [0, 1, 2, 3, 4].map(k => W('ip', 93, 303 + 79 * k)), IP_FOOT = W('ip', 310, 686), IP_FOCUS = W('ip', 315, 480);
+const CH_FORM = W('ch', 660, 500), XC_MID = W('xc', 640, 402);
+const IP_CHECKED = [41, 105, 168, 227, 287];
+const NOTE = document.getElementById('ipnote'); { const [x, y] = W('ip', 393, 731); Object.assign(NOTE.style, { left: x + 'px', top: y + 'px', width: '533px', height: '104px' }); }
+
+// ---------- dot grid (moves with the camera, so the field has depth)
+const grid = document.getElementById('grid');
+{ let d = ''; for (let x = -3600; x <= 3600; x += 80) for (let y = -2600; y <= 2600; y += 80) d += `M${x} ${y}h0.01`;
+  mk(grid, 'path', { d, stroke: '#1C1C1E', 'stroke-opacity': .18, 'stroke-width': 5, 'stroke-linecap': 'round', fill: 'none' }); }
+
+// ---------- hairlines and circles that steer the eye
+const under = document.getElementById('under'), over = document.getElementById('over'), screen = document.getElementById('screen');
+const line = (parent, x1, y1, x2, y2, w = 1.2, o = .5) => { const l = mk(parent, 'line', { x1, y1, x2, y2, class: 'hair', 'stroke-width': w, 'stroke-opacity': o }); const L = Math.hypot(x2 - x1, y2 - y1); l.style.strokeDasharray = L; l.style.strokeDashoffset = L; l._L = L; return l; };
+const circ = (parent, cx, cy, r, w = 1.2, o = .5) => { const c = mk(parent, 'circle', { cx, cy, r, class: 'hair', 'stroke-width': w, 'stroke-opacity': o }); const L = 2 * Math.PI * r; c.style.strokeDasharray = L; c.style.strokeDashoffset = L; c._L = L; return c; };
+const ell = (parent, cx, cy, rx, ry, w, o, color = '#1C1C1E') => { const e = mk(parent, 'ellipse', { cx, cy, rx, ry, class: 'hair', 'stroke-width': w, 'stroke-opacity': o }); e.style.stroke = color; const L = Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry))); e.style.strokeDasharray = L; e.style.strokeDashoffset = L; e._L = L; return e; };
+
+// Tableau: horizon through the three planes, and a long diagonal into the next focus
+const hz = line(under, -3400, -60, 3400, -60, 1, .35);
+const tie1 = line(under, P.xc.x + 704, -40, P.ch.x - 660, -80, 1.4, .55);
+const tie2 = line(under, P.ch.x + 660, -80, P.ip.x - 315, 40, 1.4, .55);
+const orbit = circ(under, 150, -20, 2050, 1, .22);
+// Chrome: concentric circles on Claude's circle, a guide line into the note
+const chC = [1, 2, 3].map(i => ell(over, CH_CIRCLE[0], CH_CIRCLE[1], 125 + i * 70, 27 + i * 34, 1.1, .5 - i * .1));
+const chGuide = line(under, CH_CIRCLE[0] - 1400, CH_CIRCLE[1], CH_CIRCLE[0] - 160, CH_CIRCLE[1], 1.2, .5);
+// Xcode: rings on the error marker, underline of line 15, a guide up to Run
+const xcC = [1, 2, 3].map(i => circ(over, XC_ERR[0], XC_ERR[1], 22 + i * 26, 1.2, .6 - i * .12));
+const xcUnder = line(over, XC_LINE[0][0], XC_LINE[0][1] + 16, XC_LINE[1][0], XC_LINE[1][1] + 16, 2, .7);
+const xcGuide = line(under, XC_RUN[0] - 900, XC_RUN[1], XC_RUN[0] - 60, XC_RUN[1], 1.2, .5);
+// iPhone: a ripple on each checkbox as it fills, and a frame around the footer
+const ipR = IP_ROWS.map(([x, y]) => [0, 1].map(i => circ(over, x, y, 20 + i * 20, 1.3, .5)));
+const ipLeft = line(under, IP_FOCUS[0] - 1500, IP_ROWS[0][1], P.ip.x - 330, IP_ROWS[0][1], 1.2, .45);
+
+// ---------- screen-space: the big pointer, and the ring that carries each cut
+function agentEl(key, size) {
+  const g = document.createElement('div'); g.className = 'agent';
+  const s = size / 22;
+  g.innerHTML = `<svg class="arrow" width="${size}" height="${size}" viewBox="0 0 22 22"><path d="${PATH}" fill="${AG[key].c}" stroke="#fff" stroke-width="${key === 'you' ? 0.9 : 1.2}" stroke-linejoin="round" style="filter: drop-shadow(0 ${0.6}px ${1}px rgba(0,0,0,.35))"/></svg>` +
+    (AG[key].m ? `<img src="marks/${AG[key].m}.png" style="left:${17 * s}px;top:${17 * s}px;width:${9 * s}px;height:${9 * s}px">` : '');
+  document.getElementById('stage').appendChild(g); return g;
+}
+const you = agentEl('you', 300);
+const agents = { codex: agentEl('codex', 150), claudeA: agentEl('claude', 150), claudeB: agentEl('claude', 150) };
+const ringS = [0, 1, 2].map(() => mk(screen, 'circle', { cx: 960, cy: 540, r: 10, fill: 'none', stroke: '#1C1C1E', 'stroke-width': 2, opacity: 0 }));
+const carry = mk(screen, 'ellipse', { cx: 960, cy: 540, rx: 10, ry: 10, fill: 'none', stroke: '#1C1C1E', 'stroke-width': 2.5, opacity: 0 });
+
+// ---------- state animated by one paused GSAP timeline
+const cam = { x: 150, y: -20, z: 0.42 };
+const S = { you: { x: 1010, y: 560, s: 0, o: 0, press: 1 }, ag: {}, carry: { wx: 0, wy: 0, rx: 10, ry: 10, o: 0, w: 2.5 }, rings: [0, 0, 0],
+  planes: { xc: { o: 0, s: .92 }, ch: { o: 0, s: .92 }, ip: { o: 0, s: .92 } }, chFade: 0 };
+for (const k in agents) S.ag[k] = { x: 960, y: 540, s: .2, o: 0 };
+
+gsap.ticker.remove(gsap.updateRoot);
+const tl = gsap.timeline({ paused: true, defaults: { ease: 'power3.inOut' } });
+const draw = (el, at, dur, ease = 'power2.inOut') => tl.to(el.style, { strokeDashoffset: 0, duration: dur, ease }, at);
+const undraw = (el, at, dur) => tl.to(el.style, { strokeDashoffset: -el._L, duration: dur, ease: 'power2.in' }, at);
+const fade = (el, at, dur, o = 0) => tl.to(el, { attr: { 'stroke-opacity': o }, duration: dur, ease: 'power1.out' }, at);
+
+// 0 - 3.2  The pointer. A click. It splits into the agents' pointers.
+tl.to(S.you, { s: 1, o: 1, x: 960, y: 520, duration: 1.1, ease: 'expo.out' }, 0.15)
+  .to(S.you, { press: .86, duration: .09, ease: 'power2.in' }, 1.25).to(S.you, { press: 1, duration: .35, ease: 'back.out(3)' }, 1.34);
+S.rings.forEach((_, i) => {
+  tl.fromTo(ringS[i], { attr: { r: 8, opacity: .9 } }, { attr: { r: 260 + i * 210, opacity: 0 }, duration: 1.5 + i * .25, ease: 'expo.out', immediateRender: false }, 1.3 + i * .12);
+});
+const spread = { codex: [430, 470], claudeA: [1000, 430], claudeB: [1480, 520] };
+for (const k in agents) {
+  tl.set(S.ag[k], { x: 960, y: 520, s: .6, o: 1 }, 1.75)
+    .to(S.ag[k], { x: spread[k][0], y: spread[k][1], s: 1, duration: 1.1, ease: 'expo.out' }, 1.75);
+}
+tl.to(S.you, { s: .2, o: 0, duration: .5, ease: 'power2.in' }, 1.7);
+// the planes arrive under the agents' pointers
+['xc', 'ch', 'ip'].forEach((k, i) => tl.to(S.planes[k], { o: 1, s: 1, duration: 1.2, ease: 'expo.out' }, 2.15 + i * .12));
+for (const k in agents) tl.to(S.ag[k], { s: .35, o: 0, duration: .55, ease: 'power2.in' }, 2.9);
+draw(tie1, 2.6, 1.2); draw(tie2, 2.75, 1.2); draw(hz, 2.4, 2.2); draw(orbit, 2.5, 3.4, 'power1.inOut');
+tl.to(cam, { z: 0.45, x: 160, duration: 4, ease: 'sine.inOut' }, 2.2);
+
+// 8.2 - 15  Into Chrome: Claude Code testing the signup form
+tl.to(cam, { x: CH_FORM[0], y: CH_FORM[1], z: 1.3, duration: 1.5 }, 6.0);
+undraw(tie1, 6.0, .8); undraw(tie2, 6.0, .8); fade(hz, 6.0, .8); fade(orbit, 6.0, .8);
+draw(chGuide, 12.0, 1.0);
+chC.forEach((e, i) => draw(e, 12.25 + i * .14, 1.0, 'power3.out'));
+tl.to(cam, { x: CH_NOTE[0] - 80, y: CH_NOTE[1] - 70, z: 1.45, duration: 3.2, ease: 'sine.inOut' }, 11.2);
+
+// 14.6 - 16.2  The circle carries the cut: Claude's circle becomes the ring that lands on Xcode's error
+tl.set(S.carry, { wx: CH_CIRCLE[0], wy: CH_CIRCLE[1], rx: 125 * 1.45, ry: 27 * 1.45, o: 1, w: 2.5 }, 14.55);
+tl.to(S.carry, { rx: 1250, ry: 1250, w: 1.5, duration: .75, ease: 'expo.in' }, 14.6);
+tl.to(S.carry, { wx: XC_ERR[0], wy: XC_ERR[1], duration: 1.3, ease: 'power3.inOut' }, 14.7);
+chC.forEach(e => fade(e, 14.6, .3)); fade(chGuide, 14.6, .3);
+tl.to(cam, { x: XC_FOCUS[0], y: XC_FOCUS[1], z: 1.22, duration: 1.4, ease: 'power3.inOut' }, 14.8);
+tl.to(S.carry, { rx: 44, ry: 44, w: 2.5, duration: .75, ease: 'expo.out' }, 15.35);
+tl.to(S.carry, { o: 0, duration: .25 }, 16.1);
+xcC.forEach((e, i) => draw(e, 15.9 + i * .12, .8, 'power3.out'));
+
+// 16.2 - 22.6  Codex in Xcode: the build error, the fix, Run, No Issues
+draw(xcGuide, 17.2, 1.0);
+tl.to(cam, { x: XC_FOCUS[0] - 40, y: XC_FOCUS[1] - 20, z: 1.28, duration: 5, ease: 'sine.inOut' }, 16.6);
+xcC.forEach(e => fade(e, 18.4, .5));
+draw(xcUnder, 18.6, .7, 'power3.out');
+fade(xcGuide, 21.2, .5);
+
+// 22.6 - 24.2  The circle again: from the fixed line down into the iPhone's first checkbox
+tl.set(S.carry, { wx: XC_MID[0], wy: XC_MID[1], o: 1, rx: 44, ry: 44, w: 2.5 }, 22.55);
+tl.to(S.carry, { rx: 1250, ry: 1250, w: 1.5, duration: .7, ease: 'expo.in' }, 22.6);
+tl.to(S.carry, { wx: IP_ROWS[0][0], wy: IP_ROWS[0][1], duration: 1.3, ease: 'power3.inOut' }, 22.7);
+fade(xcUnder, 22.6, .3);
+tl.to(cam, { x: IP_FOCUS[0], y: IP_FOCUS[1], z: 1.2, duration: 1.4, ease: 'power3.inOut' }, 22.75);
+tl.to(S.carry, { rx: 26, ry: 26, w: 2.2, duration: .8, ease: 'expo.out' }, 23.3);
+tl.to(S.carry, { o: 0, duration: .25 }, 24.1);
+draw(ipLeft, 24.0, 1.0);
+
+// 24.2 - 32.6  Claude Code testing the fix on the iPhone: five taps, the counter, the circle
+tl.to(cam, { y: IP_FOCUS[1] + 30, z: 1.26, duration: 8, ease: 'sine.inOut' }, 24.4);
+fade(ipLeft, 32.4, .6);
+
+// 33.4 - 39.2  Back out: all three done, the agents' pointers return to the one pointer
+tl.to(cam, { x: 160, y: -20, z: 0.43, duration: 2.0, ease: 'power3.inOut' }, 33.4);
+tl.set([tie1.style, tie2.style], { strokeDashoffset: (i, t) => [tie1, tie2][i]._L }, 33.4);
+draw(tie1, 34.4, 1.0); draw(tie2, 34.55, 1.0); fade(hz, 34.2, 1.0, .35);
+const home = { codex: [430, 470], claudeA: [1010, 450], claudeB: [1500, 540] };
+for (const k in agents) {
+  tl.set(S.ag[k], { x: home[k][0], y: home[k][1], s: .35, o: 0 }, 36)
+    .to(S.ag[k], { s: 1, o: 1, duration: .55, ease: 'back.out(2)' }, 36)
+    .to(S.ag[k], { x: 960, y: 520, s: .7, duration: 1.0, ease: 'expo.inOut' }, 37)
+    .to(S.ag[k], { o: 0, duration: .2 }, 37.85);
+}
+['xc', 'ch', 'ip'].forEach((k, i) => tl.to(S.planes[k], { o: 0, s: .94, duration: .9, ease: 'power2.in' }, 36.8 + i * .08));
+undraw(tie1, 36.6, .6); undraw(tie2, 36.6, .6); fade(hz, 37, .8);
+tl.set(S.you, { x: 960, y: 520, s: .5, o: 0, press: 1 }, 37.75)
+  .to(S.you, { s: 1, o: 1, duration: .5, ease: 'back.out(2.2)' }, 37.75)
+  .to(S.you, { press: .86, duration: .09, ease: 'power2.in' }, 38.5).to(S.you, { press: 1, duration: .35, ease: 'back.out(3)' }, 38.59);
+S.rings.forEach((_, i) => tl.fromTo(ringS[i], { attr: { r: 8, opacity: .9 } }, { attr: { r: 260 + i * 210, opacity: 0 }, duration: 1.6 + i * .25, ease: 'expo.out', immediateRender: false }, 38.55 + i * .12));
+tl.to(cam, { z: 0.40, duration: 3, ease: 'sine.out' }, 37.8);
+tl.set({}, {}, 41.8);
+
+// ---------- which real frame each plane shows at time t: [t, frame] keys, linear between, jumps where t repeats
+const KEYS = {
+  ch: [[0, 0], [3.2, 0], [6.0, 15], [7.4, 18], [11.0, 110], [12.2, 203], [13.5, 245], [13.5001, 262], [16, 300], [33.4, 300], [41.8, 309]],
+  xc: [[0, 0], [3.2, 0], [6.0, 40], [15.6, 84], [16.6, 99], [16.6001, 100], [18.4, 112], [21.4, 232], [33.4, 249], [41.8, 249]],
+  ip: [[0, 0], [3.2, 0], [6.0, 20], [24.2, 30], [24.2001, 30], [30.0, 300], [30.8, 352], [33.4, 436], [34.4, 445], [41.8, 502]],
+};
+const COUNT = { ch: 310, xc: 250, ip: 503 };
+function frameAt(k, t) {
+  const ks = KEYS[k]; let f = ks[ks.length - 1][1];
+  for (let i = 0; i < ks.length - 1; i++) {
+    const [t0, f0] = ks[i], [t1, f1] = ks[i + 1];
+    if (t >= t0 && t < t1) { f = f0 + (f1 - f0) * (t - t0) / (t1 - t0); break; }
+  }
+  return Math.max(0, Math.min(COUNT[k] - 1, Math.round(f)));
+}
+// the frame (ip) at which each checkbox fills -> a ripple
+const ipFrameTimes = IP_CHECKED.map(f => { for (let t = 24.2; t < 34; t += 1 / 120) if (frameAt('ip', t) >= f) return t; return 99; });
+
+const pad = n => String(n).padStart(4, '0');
+async function setFrame(k, n) {
+  const p = P[k]; const src = `.frames/f6/${p.dir}/${pad(n)}.jpg`;
+  if (p.cur === src) return; p.cur = src; p.img.src = src; try { await p.img.decode(); } catch (e) {}
+}
+
+window.render = async (t) => {
+  tl.seek(t);
+  // camera
+  document.getElementById('board').style.transform = `translate(${960 - cam.x * cam.z}px, ${540 - cam.y * cam.z}px) scale(${cam.z})`;
+  for (const k in P) { const s = S.planes[k]; P[k].el.style.opacity = s.o; P[k].el.style.transform = `scale(${s.s})`; }
+  // iPhone ripples
+  ipR.forEach((pair, i) => pair.forEach((c, j) => {
+    const u = clamp((t - ipFrameTimes[i] - j * .1) / .9), e = 1 - Math.pow(1 - u, 3);
+    c.setAttribute('r', 18 + e * (30 + j * 26)); c.setAttribute('stroke-opacity', u > 0 && u < 1 ? (1 - u) * .6 : 0);
+    c.style.strokeDashoffset = 0;
+  }));
+  // big pointer + agents (screen space)
+  const yS = S.you.s * S.you.press;
+  Object.assign(you.style, { transform: `translate(${S.you.x - 300 * .09 * yS}px, ${S.you.y - 300 * .09 * yS}px) scale(${yS})`, opacity: S.you.o, transformOrigin: '0 0' });
+  for (const k in agents) { const a = S.ag[k]; Object.assign(agents[k].style, { transform: `translate(${a.x - 150 * .09 * a.s}px, ${a.y - 150 * .09 * a.s}px) scale(${a.s})`, opacity: a.o, transformOrigin: '0 0' }); }
+  ringS.forEach(r => { r.setAttribute('cx', S.you.x); r.setAttribute('cy', S.you.y); });
+  carry.setAttribute('cx', 960 + (S.carry.wx - cam.x) * cam.z); carry.setAttribute('cy', 540 + (S.carry.wy - cam.y) * cam.z); carry.setAttribute('rx', S.carry.rx); carry.setAttribute('ry', S.carry.ry); carry.setAttribute('opacity', S.carry.o); carry.setAttribute('stroke-width', S.carry.w);
+  // the note: on while the take shows it (frames 352-436), fading with the phone
+  { const f = frameAt('ip', t); NOTE.style.opacity = clamp((f - 350) / 5) * clamp((440 - f) / 5) * S.planes.ip.o; }
+  // the real takes
+  await Promise.all(['xc', 'ch', 'ip'].map(k => setFrame(k, frameAt(k, t))));
+};
+window.ready = true;
+</script></body></html>
