@@ -1,0 +1,43 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0d0e10}
+#bg{position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 40%,#23262c 0%,#121316 60%,#0b0c0e 100%)}
+#stage{position:absolute;left:0;top:0;width:6880px;height:2880px;transform-origin:0 0;will-change:transform}
+#shot{position:absolute;inset:0;width:6880px;height:2880px;border-radius:56px;box-shadow:0 60px 160px rgba(0,0,0,.55),0 0 0 2px rgba(255,255,255,.06)}
+</style></head>
+<body><div id="bg"></div><div id="stage"><img id="shot"></div>
+<script>
+// Overlay review: one real take of every Hands mark (oval, lasso, arrow, pill, box, loop,
+// underline), the caption card and a click, played at real speed.
+// Edit list: [output start, source start, source end, speed]
+const END = 50.0;
+function src(t){ return t + 2.0; }   // skip the idle lead-in
+
+// Camera keys in source pixels: [t, centreX, centreY, viewWidth]
+const WIDE=[4122,1282,3900], TITLE=[3400,720,1800], LAT=[3936,880,1700], CHART=[3800,1260,2200],
+      SVC=[5020,1300,1850], TOP=[4450,1040,3000], BTN=[5020,1480,1800];
+const K = [
+  [0,...WIDE],[0.4,...WIDE],[1.4,...TITLE],[3.4,...TITLE],[4.2,...LAT],[9.2,...LAT],[10.0,...CHART],[19.8,...CHART],
+  [20.6,...SVC],[30.8,...SVC],[31.6,...TOP],[39.8,...TOP],[40.8,...BTN],[48.4,...BTN],[49.4,...WIDE],[END,...WIDE],
+];
+const ease = x => x<.5 ? 4*x*x*x : 1-Math.pow(-2*x+2,3)/2;
+function cam(t){
+  let i=0; while(i<K.length-2 && t>=K[i+1][0]) i++;
+  const a=K[i], b=K[i+1], u=ease(Math.min(1,Math.max(0,(t-a[0])/(b[0]-a[0]))));
+  // interpolate zoom in log space so push-ins feel even
+  const w=Math.exp(Math.log(a[3])+(Math.log(b[3])-Math.log(a[3]))*u);
+  return [a[1]+(b[1]-a[1])*u, a[2]+(b[2]-a[2])*u, w];
+}
+const img=document.getElementById('shot'), stage=document.getElementById('stage');
+let cur=-1;
+window.render = async t => {
+  const f = Math.min(1696, Math.max(0, Math.round(src(t)*30)));
+  if (f!==cur){ cur=f; img.src=`.frames/f9/f${String(f).padStart(6,'0')}.jpg`; await img.decode(); }
+  const [cx,cy,w]=cam(t), s=1920/w, h=w*9/16;
+  stage.style.transform=`translate(${-(cx-w/2)*s}px,${-(cy-h/2)*s}px) scale(${s})`;
+  // corner radius only reads on the wide shots
+  img.style.borderRadius = `${Math.max(0, (w-3000)/4600)*56}px`;
+};
+window.ready = true;
+</script></body></html>

@@ -562,14 +562,28 @@ final class ToolHost {
         overlay.clear(after: seconds)
         if !text.isEmpty {
             if visible, let last = resolved.last(where: { $0.kind != .note }) {
-                let at = s.cursor.isVisible ? nil : last.anchor
-                s.cursor.present(title: s.identity.name, text, at: at, linger: max(seconds, AgentCursor.readingTime(text)))
+                // Step the pointer off the mark before explaining it: the card opens below and to the right
+                // of the pointer, so resting at the mark's lower-right corner keeps the circled thing readable.
+                let rest = Self.restPoint(after: last)
+                if s.cursor.isVisible { s.cursor.move(to: rest); await s.cursor.arrive(limit: 0.5) }
+                s.cursor.present(title: s.identity.name, text, at: s.cursor.isVisible ? nil : rest,
+                                 linger: max(seconds, AgentCursor.readingTime(text)))
             } else {
                 hud.show("Hands", text, autoHideAfter: seconds)
             }
         }
         if visible, text.isEmpty { scheduleCursorHide() }
         return ["text": "Drew \(resolved.count) mark(s) for \(Int(seconds)) s."]
+    }
+
+    /// Where the pointer waits while its card explains a mark: just past the mark's lower-right
+    /// corner (an arrow's tail), clear of the pen stroke.
+    static func restPoint(after m: ResolvedMark) -> CGPoint {
+        switch m.kind {
+        case .arrow, .ring: return CGPoint(x: m.rect.minX + 6, y: m.rect.minY + 6)
+        case .underline: return CGPoint(x: m.rect.maxX + 8, y: m.rect.maxY + 8)
+        default: return CGPoint(x: m.rect.maxX + 16, y: m.rect.maxY + 12)
+        }
     }
 
     /// What the pointer's card says while it draws a mark.
