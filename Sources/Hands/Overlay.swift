@@ -225,8 +225,20 @@ enum PenShape {
 final class OverlayController {
     private var hosts: [CGDirectDisplayID: (window: NSWindow, view: MarksView, bounds: CGRect, scale: CGFloat)] = [:]
     var color: NSColor = .controlAccentColor
+    /// Bumped on every clear, so a delayed clear from an earlier drawing can't wipe a newer one.
+    private(set) var generation = 0
+
+    /// Clears after `seconds`, unless something newer has been drawn since.
+    func clear(after seconds: Double) {
+        let g = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.generation == g else { return }
+            self.clear()
+        }
+    }
 
     func clear() {
+        generation += 1
         for h in hosts.values {
             let w = h.window
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.35; w.animator().alphaValue = 0 },

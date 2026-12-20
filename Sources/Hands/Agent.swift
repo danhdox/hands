@@ -559,7 +559,7 @@ final class Agent: ObservableObject, Identifiable {
 
     private func show(_ marks: [ResolvedMark]) {
         overlay.show(marks)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Config.marksLinger) { [weak self] in self?.overlay.clear() }
+        overlay.clear(after: Config.marksLinger)
     }
 
     // MARK: Marks
@@ -838,6 +838,7 @@ final class AgentCursor {
     /// so the pointer draws the mark as it appears.
     func trace(_ points: [CGPoint], duration: Double) {
         guard points.count > 1, position != nil else { return }
+        hideWork?.cancel()
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         tracePts = points.map { CGPoint(x: $0.x, y: primaryHeight - $0.y) }
         var run: CGFloat = 0
@@ -882,6 +883,7 @@ final class AgentCursor {
     func move(to cgPoint: CGPoint) {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let target = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)
+        hideWork?.cancel()   // a new move means the agent is still here; an earlier reply's timer mustn't hide it
         if position != nil, tracePts.isEmpty, hypot(target.x - goal.x, target.y - goal.y) < 1 { return }
         tracePts = []
         goal = target

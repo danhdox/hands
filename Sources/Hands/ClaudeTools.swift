@@ -559,11 +559,11 @@ final class ToolHost {
                 try await Task.sleep(nanoseconds: 300_000_000)
             }
         }
-        let shown = overlay
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { shown.clear() }
+        overlay.clear(after: seconds)
         if !text.isEmpty {
-            if visible, resolved.contains(where: { $0.kind != .note }) {
-                s.cursor.present(title: s.identity.name, text, at: nil, linger: max(seconds, AgentCursor.readingTime(text)))
+            if visible, let last = resolved.last(where: { $0.kind != .note }) {
+                let at = s.cursor.isVisible ? nil : last.anchor
+                s.cursor.present(title: s.identity.name, text, at: at, linger: max(seconds, AgentCursor.readingTime(text)))
             } else {
                 hud.show("Hands", text, autoHideAfter: seconds)
             }
