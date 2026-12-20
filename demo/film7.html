@@ -1,0 +1,326 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- Hands launch film v7: lit 3D objects, paper and charcoal materials, cut-paper collage, real takes as cards.
+     render: WEBGL=1 node render.js . film7.html out.mp4 <secs> 1920 1080 30 -->
+<style>html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#e9e8e4}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+// ---------- deterministic randomness
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = { o3: u => 1 - Math.pow(1 - clamp(u), 3), io3: u => { u = clamp(u); return u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; }, o5: u => 1 - Math.pow(1 - clamp(u), 5), io: u => { u = clamp(u); return u * u * (3 - 2 * u); } };
+const lerp = (a, b, u) => a + (b - a) * u;
+
+// ---------- procedural materials drawn on canvases (paper, marble, charcoal, collage swatches)
+function cnv(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function blotches(g, w, h, r, cells, alpha, dark, light) {
+  const [s, sg] = cnv(cells, Math.max(2, Math.round(cells * h / w)));
+  const id = sg.createImageData(s.width, s.height);
+  for (let i = 0; i < id.data.length; i += 4) { const v = r(); const c = v < .5 ? dark : light; id.data[i] = c; id.data[i + 1] = c; id.data[i + 2] = c + 2; id.data[i + 3] = Math.abs(v - .5) * 2 * 255; }
+  sg.putImageData(id, 0, 0); g.save(); g.globalAlpha = alpha; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(s, 0, 0, w, h); g.restore();
+}
+function grain(g, w, h, r, amt) {
+  const id = g.getImageData(0, 0, w, h); const d = id.data;
+  for (let i = 0; i < d.length; i += 4) { const n = (r() - .5) * amt; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+  g.putImageData(id, 0, 0);
+}
+function fibers(g, w, h, r, n, color, alpha) {
+  g.save(); g.strokeStyle = color; g.lineCap = 'round';
+  for (let i = 0; i < n; i++) { const x = r() * w, y = r() * h, a = r() * Math.PI, L = 6 + r() * 40; g.globalAlpha = alpha * (.3 + r()); g.lineWidth = .4 + r() * .8; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * L * .5 + (r() - .5) * 6, y + Math.sin(a) * L * .5 + (r() - .5) * 6, x + Math.cos(a) * L, y + Math.sin(a) * L); g.stroke(); }
+  g.restore();
+}
+function paperCanvas(w, h, seed, base = '#ECEBE7', mottle = .35) {
+  const r = rng(seed); const [c, g] = cnv(w, h);
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  blotches(g, w, h, r, 6, mottle * .8, 190, 252); blotches(g, w, h, r, 17, mottle * .6, 188, 250); blotches(g, w, h, r, 48, mottle * .35, 200, 248); blotches(g, w, h, r, 140, mottle * .25, 205, 245);
+  fibers(g, w, h, r, w * h / 2500, '#6d6a66', .10); grain(g, w, h, r, 14);
+  return c;
+}
+function marbleCanvas(w, h, seed) {
+  const r = rng(seed); const [c, g] = cnv(w, h);
+  g.fillStyle = '#d9d7d3'; g.fillRect(0, 0, w, h);
+  blotches(g, w, h, r, 5, .7, 150, 245); blotches(g, w, h, r, 14, .5, 160, 240);
+  g.save(); g.strokeStyle = '#3d3b3a';
+  for (let k = 0; k < 26; k++) { let x = r() * w, y = r() * h, a = r() * Math.PI * 2; g.globalAlpha = .06 + r() * .22; g.lineWidth = .35 + r() * 1.3; g.beginPath(); g.moveTo(x, y);
+    for (let j = 0; j < 90; j++) { a += (r() - .5) * .5; x += Math.cos(a) * 9; y += Math.sin(a) * 9; g.lineTo(x, y); } g.stroke(); }
+  g.restore(); grain(g, w, h, r, 18); return c;
+}
+function charcoalCanvas(w, h, seed, base = '#2a2a2d', hatch = true) {
+  const r = rng(seed); const [c, g] = cnv(w, h);
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  blotches(g, w, h, r, 9, .35, 20, 80); blotches(g, w, h, r, 40, .25, 15, 70);
+  if (hatch) { g.save(); g.strokeStyle = '#9a98a0'; for (let i = 0; i < w * 1.6; i += 3.2) { g.globalAlpha = .03 + r() * .07; g.lineWidth = .6 + r() * .9; g.beginPath(); g.moveTo(i + (r() - .5) * 4, -10); g.lineTo(i - h * .55 + (r() - .5) * 8, h + 10); g.stroke(); } g.restore(); }
+  grain(g, w, h, r, 22); return c;
+}
+// collage swatches: stripes, dots, barcode, scribble, halftone, solid card
+function swatch(kind, w, h, seed, ink = '#45425a', paper = '#e7e5e0') {
+  const r = rng(seed); const [c, g] = cnv(w, h);
+  const base = paperCanvas(w, h, seed + 7, paper, .5); g.drawImage(base, 0, 0);
+  g.fillStyle = ink; g.strokeStyle = ink;
+  if (kind === 'stripes') { const n = 3 + Math.floor(r() * 4), gap = h / (n * 2 + 1); for (let i = 0; i < n; i++) { g.globalAlpha = .85; g.fillRect(w * .08, gap * (1 + i * 2), w * (.6 + r() * .3), gap * .8); } }
+  if (kind === 'dots') { const s = 14 + r() * 10; for (let x = s; x < w - s / 2; x += s) for (let y = s; y < h - s / 2; y += s) { g.globalAlpha = .8; g.beginPath(); g.arc(x, y, s * .17, 0, 7); g.fill(); } }
+  if (kind === 'barcode') { let x = w * .06; while (x < w * .94) { const bw = 1 + r() * 5; g.globalAlpha = .9; g.fillRect(x, h * .2, bw, h * .6); x += bw + 2 + r() * 6; } }
+  if (kind === 'scribble') { g.lineWidth = 2.2; g.globalAlpha = .85; g.beginPath(); let x = w * .2, y = h * .5; g.moveTo(x, y); for (let i = 0; i < 26; i++) { const a = i * .9 + r(); x = w * .5 + Math.cos(a) * w * (.18 + r() * .2); y = h * .5 + Math.sin(a * 1.1) * h * (.18 + r() * .2); g.lineTo(x, y); } g.stroke(); }
+  if (kind === 'halftone') { for (let x = 6; x < w; x += 9) for (let y = 6; y < h; y += 9) { const v = (x / w); g.globalAlpha = .85; g.beginPath(); g.arc(x, y, 3.6 * v + .3, 0, 7); g.fill(); } }
+  if (kind === 'solid') { g.globalAlpha = .92; g.fillRect(0, 0, w, h); g.globalAlpha = 1; const b2 = charcoalCanvas(w, h, seed + 3, ink, r() < .5); g.globalAlpha = .55; g.drawImage(b2, 0, 0); }
+  if (kind === 'circle') { g.globalAlpha = .9; g.beginPath(); g.arc(w / 2, h / 2, Math.min(w, h) * .36, 0, 7); g.fill(); }
+  if (kind === 'ring') { g.globalAlpha = .9; g.lineWidth = Math.min(w, h) * .05; g.beginPath(); g.arc(w / 2, h / 2, Math.min(w, h) * .34, 0, 7); g.stroke(); }
+  if (kind === 'lines') { g.lineWidth = 1.4; for (let i = 0; i < 7; i++) { g.globalAlpha = .7; g.beginPath(); g.moveTo(w * .1, h * (.15 + i * .11)); g.lineTo(w * (.5 + r() * .4), h * (.15 + i * .11)); g.stroke(); } }
+  grain(g, w, h, r, 10); return c;
+}
+const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping; return t; };
+
+// ---------- renderer, camera, lights
+const W = 1920, H = 1080;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#e9e8e4');
+const FOV = 30, CAMZ = (H / 2) / Math.tan(FOV / 2 * Math.PI / 180);   // 1 world unit = 1 px on the ground at rest
+const camera = new THREE.PerspectiveCamera(FOV, W / H, 10, 20000);
+const hemi = new THREE.HemisphereLight('#ffffff', '#a9a49c', .85); scene.add(hemi);
+const key = new THREE.DirectionalLight('#fffaf2', 3.1); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 6; key.shadow.bias = -0.0004;
+Object.assign(key.shadow.camera, { left: -1800, right: 1800, top: 1200, bottom: -1200, near: 10, far: 6000 });
+scene.add(key, key.target);
+
+// ---------- shared assets
+const paperTex = tex(paperCanvas(2048, 1152, 11));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(4200, 2400), new THREE.MeshStandardMaterial({ map: paperTex, roughness: .95 }));
+ground.receiveShadow = true; scene.add(ground);
+const MAT = {
+  charcoal: new THREE.MeshStandardMaterial({ map: tex(charcoalCanvas(1024, 1024, 21)), roughness: .92 }),
+  graphite: new THREE.MeshStandardMaterial({ map: tex(charcoalCanvas(1024, 1024, 22, '#6a6872')), roughness: .85 }),
+  ash: new THREE.MeshStandardMaterial({ map: tex(charcoalCanvas(1024, 1024, 26, '#8d8b91')), roughness: .9 }),
+  concrete: new THREE.MeshStandardMaterial({ map: tex(paperCanvas(1024, 1024, 27, '#a8a59f', 1.4)), roughness: 1 }),
+  stone: new THREE.MeshStandardMaterial({ map: tex(paperCanvas(1024, 1024, 23, '#cfcdc8', .9)), roughness: .95 }),
+  marble: new THREE.MeshStandardMaterial({ map: tex(marbleCanvas(1024, 1024, 24)), roughness: .6 }),
+  violet: new THREE.MeshStandardMaterial({ map: tex(charcoalCanvas(512, 512, 25, '#5d5873', false)), roughness: .9 }),
+  white: new THREE.MeshStandardMaterial({ color: '#f4f3f0', roughness: .8 }),
+};
+
+// the shipped pointer outline (PointerShape), extruded
+const OUTLINE = [[2, 2], [19.5, 8.2], [11.4, 11.4], [8.2, 19.5]], RADII = [1.5, 2.4, 2.5, 2.4];
+function pointerShape(scale) {
+  const pts = OUTLINE.map(([x, y]) => [(x - 9) * scale, -(y - 9) * scale]); const s = new THREE.Shape(); const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], rr = RADII[i] * scale;
+    const v1 = [a[0] - p[0], a[1] - p[1]], v2 = [b[0] - p[0], b[1] - p[1]], l1 = Math.hypot(...v1), l2 = Math.hypot(...v2);
+    const u1 = [v1[0] / l1, v1[1] / l1], u2 = [v2[0] / l2, v2[1] / l2], ang = Math.acos(clamp(u1[0] * u2[0] + u1[1] * u2[1], -1, 1)), t = rr / Math.tan(ang / 2);
+    const A = [p[0] + u1[0] * t, p[1] + u1[1] * t], B = [p[0] + u2[0] * t, p[1] + u2[1] * t];
+    if (i === 0) s.moveTo(...A); else s.lineTo(...A);
+    s.quadraticCurveTo(p[0], p[1], B[0], B[1]);
+  }
+  s.closePath(); return s;
+}
+function pointerMesh(scale, depth, mat) {
+  const g = new THREE.ExtrudeGeometry(pointerShape(scale), { depth, bevelEnabled: true, bevelThickness: depth * .08, bevelSize: scale * .22, bevelSegments: 3, curveSegments: 10 });
+  g.translate(0, 0, -depth / 2); g.computeVertexNormals();
+  // planar UVs so the texture reads on caps and sides
+  const pos = g.attributes.position, uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) { uv[i * 2] = pos.getX(i) / (scale * 22) + .5 + pos.getZ(i) / (scale * 40); uv[i * 2 + 1] = pos.getY(i) / (scale * 22) + .5; }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const m = new THREE.Mesh(g, Array.isArray(mat) ? mat : [mat, mat]); m.castShadow = true; m.receiveShadow = true; return m;
+}
+// planar UVs per face direction, so textures keep their scale on long boxes
+function boxUV(g, sc) { const p = g.attributes.position, n = g.attributes.normal, uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) { const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i)); let u, v;
+    if (az >= ax && az >= ay) { u = p.getX(i); v = p.getY(i); } else if (ax >= ay) { u = p.getY(i); v = p.getZ(i); } else { u = p.getX(i); v = p.getZ(i); }
+    uv[i * 2] = u / sc; uv[i * 2 + 1] = v / sc; }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); return g; }
+// a chip: a crop of a real frame, as a small card
+const chipJobs = [];
+function chip(src, sx, sy, sw, sh, w) { const h = w * sh / sw; const [c, g] = cnv(Math.round(sw), Math.round(sh)); const t = tex(c);
+  chipJobs.push(new Promise(res => { const im = new Image(); im.onload = () => { g.drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh); t.needsUpdate = true; res(); }; im.src = src; }));
+  const grp = new THREE.Group(); grp.userData.h = h; const back = new THREE.Mesh(new RoundedBoxGeometry(w + 6, h + 6, 6, 3, 5), MAT.white); back.position.z = 3; back.castShadow = back.receiveShadow = true;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, toneMapped: false })); face.position.z = 6.5; grp.add(back, face); return grp; }
+
+// a card showing a real frame of a take
+const loader = new THREE.TextureLoader();
+function card(src, w, h, radius = 10) {
+  const grp = new THREE.Group();
+  const t = loader.load(src); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const back = new THREE.Mesh(new RoundedBoxGeometry(w + 8, h + 8, 10, 4, radius), MAT.white); back.position.z = 5; back.castShadow = true; back.receiveShadow = true;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, toneMapped: false })); face.position.z = 10.5;
+  grp.add(back, face); grp.userData.tex = t; grp.userData.face = face; return grp;
+}
+
+// collage scatter: cut-paper pieces lying on the ground, thin enough to cast a paper shadow
+const KINDS = ['stripes', 'dots', 'barcode', 'scribble', 'halftone', 'solid', 'circle', 'ring', 'lines', 'solid', 'solid'];
+const INKS = ['#45425a', '#2b2b2e', '#5d5873', '#7b7874', '#8f8a96', '#3c4a49', '#b7b2aa'];
+function collage(seed, n, region, avoid) {
+  const r = rng(seed), grp = new THREE.Group(); let tries = 0;
+  while (grp.children.length < n && tries++ < n * 30) {
+    const w = 30 + Math.pow(r(), 2.4) * 380, h = 20 + Math.pow(r(), 2.4) * 280;
+    const x = lerp(region[0], region[2], r()), y = lerp(region[1], region[3], r());
+    if (avoid && Math.abs(x) < avoid[0] + w / 2 && Math.abs(y) < avoid[1] + h / 2) continue;
+    const kind = KINDS[Math.floor(r() * KINDS.length)], ink = INKS[Math.floor(r() * INKS.length)];
+    const paper = r() < .3 ? '#d6d3cd' : (r() < .5 ? '#e4e1db' : '#efeee9');
+    const tx = tex(swatch(kind, Math.round(w), Math.round(h), Math.floor(r() * 1e6), ink, paper));
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 1.5 + r() * 3), [MAT.white, MAT.white, MAT.white, MAT.white, new THREE.MeshStandardMaterial({ map: tx, roughness: .95 }), MAT.white]);
+    m.position.set(x, y, 1 + r() * 4); m.rotation.z = (r() < .7 ? 0 : (r() - .5) * .12); m.castShadow = true; m.receiveShadow = true;
+    m.userData.home = m.position.clone(); m.userData.delay = r();
+    grp.add(m);
+  }
+  return grp;
+}
+
+// ---------- shots (each builds its own group; render(t) shows one and poses it)
+const shots = [];
+function shot(start, end, build) { const g = new THREE.Group(); g.visible = false; scene.add(g); const s = { start, end, g, ...build(g) }; shots.push(s); return s; }
+
+// a card that plays a real take: frames swapped per render
+const pad = n => String(n).padStart(4, '0');
+function seqCard(dir, w, h) {
+  const grp = card(`.frames/f6/${dir}/0000.jpg`, w, h, 14); const img = new Image(); let cur = -1;
+  grp.userData.setFrame = async idx => { idx = Math.round(idx); if (idx === cur) return; cur = idx; img.src = `.frames/f6/${dir}/${pad(idx)}.jpg`; await img.decode(); const t = grp.userData.tex; t.image = img; t.needsUpdate = true; };
+  return grp;
+}
+const keyed = (K, u) => { if (u <= K[0][0]) return K[0][1]; for (let i = 1; i < K.length; i++) if (u <= K[i][0]) { const [t0, v0] = K[i - 1], [t1, v1] = K[i]; return lerp(v0, v1, (u - t0) / (t1 - t0)); } return K[K.length - 1][1]; };
+
+// a hero shot: one real take, large, lying on paper among collage, under the key light
+function hero(start, end, dir, w, h, keys, seed, extra) {
+  return shot(start, end, g => {
+    const col = collage(seed, 150, [-1500, -900, 1500, 900], [w / 2 + 40, h / 2 + 40]); g.add(col);
+    const c = seqCard(dir, w, h); c.position.z = 30; g.add(c);
+    const ex = extra ? extra(g, c) : null;
+    return { async pose(u) {
+      const d = end - start;
+      camera.position.set(-110 + u / d * 220, -260 + u / d * 110, CAMZ * (1.02 - u / d * .07)); camera.lookAt(-10 + u / d * 20, 0, 0);
+      key.position.set(-900, 800, 1800); key.target.position.set(0, 0, 0);
+      await c.userData.setFrame(keyed(keys, u)); ex && ex(u);
+    } };
+  });
+}
+
+// A: a charcoal Hands pointer tumbling over a dense collage
+shot(0, 3.6, g => {
+  const col = collage(101, 230, [-1300, -700, 1300, 700], [400, 240]); g.add(col);
+  const ptr = pointerMesh(17, 46, [MAT.graphite, MAT.charcoal]); g.add(ptr);
+  return { pose(t) {
+    camera.position.set(0, -60, CAMZ * (.98 - t * .03)); camera.lookAt(0, 0, 0);
+    ptr.position.set(10 * Math.sin(t), 0, 260 + 20 * Math.sin(t * .8));
+    ptr.rotation.set(-.55 + t * .22, .42 - t * .18, .1 + t * .12);
+    col.children.forEach(m => { const u = ease.o3((t - m.userData.delay * 1.2) / .6); m.position.z = m.userData.home.z + (1 - u) * 80; m.scale.setScalar(.85 + .15 * u); });
+    key.position.set(-900, 700, 1800); key.target.position.set(0, 0, 0);
+  } };
+});
+
+// Chrome: Claude fills the signup form, sees the error, circles it, writes the note
+hero(3.6, 11.6, 'ch', 1080, 913, [[0, 0], [1.7, 62], [2.9, 108], [3.6, 150], [5.0, 205], [5.6, 249], [5.6001, 250], [8, 309]], 202);
+
+// marble slabs under hard light; they close up into a window block
+shot(11.6, 15.2, g => {
+  const slabs = []; for (let i = 0; i < 6; i++) { const geo = boxUV(new RoundedBoxGeometry(1700, 190, 300, 3, 8), 900); const m = new THREE.Mesh(geo, MAT.marble); m.castShadow = m.receiveShadow = true; m.position.set(0, -620 + i * 260, 150); g.add(m); slabs.push(m); }
+  const floor = new THREE.Mesh(boxUV(new THREE.BoxGeometry(8000, 6000, 2), 1400), MAT.concrete); floor.position.z = -1; floor.receiveShadow = true; g.add(floor);
+  const wall = new THREE.Mesh(boxUV(new THREE.BoxGeometry(16000, 2, 8000), 1400), MAT.concrete); wall.position.set(0, 1300, 1500); wall.receiveShadow = true; g.add(wall);
+  g.userData.noGround = true;
+  return { pose(u) { camera.up.set(0, 0, 1); const k = ease.io3((u - 1.6) / 1.8);
+    camera.position.set(lerp(-1150 + u * 70, -200, k), lerp(-1250, -500, k), lerp(820, 1900, k)); camera.lookAt(lerp(120, 0, k), lerp(80, -30, k), 120);
+    slabs.forEach((m, i) => { m.position.y = (-620 + i * 260) * lerp(1, .74, k); });
+    key.shadow.radius = 2; key.intensity = 4.2; hemi.intensity = .35; key.position.set(-2000, -150, 900); key.target.position.set(0, 0, 0); } };
+});
+
+// Xcode: Codex reads the red error, fixes the line, runs, No Issues
+hero(15.2, 22.2, 'xc', 1300, 944, [[0, 40], [1.2, 84], [2.0, 99], [2.0001, 100], [3.2, 125], [5.0, 205], [6.2, 236], [7, 249]], 303);
+
+// radial composition: the pointer on a stone pedestal, the three takes as cards, four blocks with curved cuts
+shot(22.2, 26.2, g => {
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(175, 182, 40, 96), [MAT.ash, MAT.stone, MAT.stone]); ped.rotation.x = Math.PI / 2; ped.position.z = 20; ped.castShadow = ped.receiveShadow = true; g.add(ped);
+  const ptr = pointerMesh(9.5, 34, [MAT.graphite, MAT.charcoal]); ptr.position.z = 95; g.add(ptr);
+  const cards = [card('.frames/f6/ch/0240.jpg', 330, 279), card('.frames/f6/xc/0249.jpg', 350, 254), card('.frames/f6/ip/0430.jpg', 120, 246)];
+  const at = [[-700, 0], [700, 0], [0, -400]]; cards.forEach((c, i) => { c.position.set(at[i][0], at[i][1], 0); g.add(c); });
+  const chips = [chip('.frames/f6/ch/0240.jpg', 590, 640, 540, 160, 230), chip('.frames/f6/xc/0249.jpg', 300, 375, 700, 40, 330), chip('.frames/f6/ip/0430.jpg', 40, 650, 560, 75, 200)];
+  [[-260, 420], [270, 430], [0, 395]].forEach(([x, y], i) => { chips[i].position.set(x, y, 0); g.add(chips[i]); });
+  const Wd = 820, R = 340; const sh = new THREE.Shape(); sh.moveTo(R, 0); sh.lineTo(Wd, 0); sh.lineTo(Wd, Wd); sh.lineTo(0, Wd); sh.lineTo(0, R); sh.absarc(0, 0, R, Math.PI / 2, 0, true);
+  const bg = boxUV(new THREE.ExtrudeGeometry(sh, { depth: 200, bevelEnabled: true, bevelThickness: 4, bevelSize: 4, bevelSegments: 2, curveSegments: 64 }), 700);
+  [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(([dx, dy]) => { const m = new THREE.Mesh(bg, [MAT.stone, MAT.ash]); m.scale.set(dx, dy, 1); m.position.set(dx * 480, dy * 285, 0); m.castShadow = m.receiveShadow = true; g.add(m); });
+  [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(([dx, dy]) => { const m = new THREE.Mesh(new THREE.ConeGeometry(48, 90, 4), MAT.ash); m.rotation.x = Math.PI / 2; m.rotation.y = Math.PI / 4; m.position.set(dx * 300, dy * 190, 60); m.castShadow = m.receiveShadow = true; g.add(m); });
+  const lm = new THREE.LineBasicMaterial({ color: '#2b2b2e', transparent: true, opacity: .4 });
+  for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2; g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(Math.cos(a) * 200, Math.sin(a) * 200, 2), new THREE.Vector3(Math.cos(a) * 760, Math.sin(a) * 760, 2)]), lm)); }
+  return { pose(u) { camera.position.set(0, -30, CAMZ * (.86 + u * .03)); camera.lookAt(0, 0, 0); ptr.rotation.set(.38, -.42, .12 + u * .05); key.position.set(-800, 1000, 1700); key.target.position.set(0, 0, 0); } };
+});
+
+// construction diagram with a sunken tunnel and one dot; the camera falls toward the dot
+shot(26.2, 29.6, g => {
+  const col = collage(404, 90, [-1250, -680, 1250, 680], [560, 400]); g.add(col);
+  const lm = new THREE.LineBasicMaterial({ color: '#1f1f22', transparent: true, opacity: .75 });
+  const L = (a, b) => g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a[0], a[1], 9), new THREE.Vector3(b[0], b[1], 9)]), lm));
+  L([-1300, -560], [1300, 560]); L([-1300, 330], [1300, -300]); L([-1300, 470], [1300, 470]); L([-1300, -470], [1300, -470]); L([-560, -700], [-560, 700]); L([560, -700], [560, 700]);
+  const arc = new THREE.EllipseCurve(-300, 380, 560, 560, Math.PI * 1.05, Math.PI * 1.75); g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(arc.getPoints(90).map(p => new THREE.Vector3(p.x, p.y, 9))), lm));
+  const dotM = new THREE.MeshStandardMaterial({ color: '#232228', roughness: .7 });
+  [[-930, -400], [905, 390], [-560, 470], [560, -470]].forEach(([x, y]) => { const d = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 6, 32), dotM); d.rotation.x = Math.PI / 2; d.position.set(x, y, 9); g.add(d); });
+  const S = 340, D = 300; const sh = new THREE.Shape(); sh.moveTo(-3000, -2000); sh.lineTo(3000, -2000); sh.lineTo(3000, 2000); sh.lineTo(-3000, 2000); sh.closePath();
+  const hp = new THREE.Path(); hp.moveTo(-S / 2, -S / 2); hp.lineTo(-S / 2, S / 2); hp.lineTo(S / 2, S / 2); hp.lineTo(S / 2, -S / 2); hp.closePath(); sh.holes.push(hp);
+  const holed = new THREE.ShapeGeometry(sh); const uvs = holed.attributes.uv; for (let i = 0; i < uvs.count; i++) uvs.setXY(i, (holed.attributes.position.getX(i) + 2100) / 4200, (holed.attributes.position.getY(i) + 1200) / 2400);
+  const gr = new THREE.Mesh(holed, ground.material); gr.receiveShadow = true; g.add(gr); g.userData.noGround = true;
+  const wall = (mat, w, h, pos, rot) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(...pos); m.rotation.set(...rot); m.receiveShadow = true; g.add(m); };
+  wall(MAT.charcoal, S, D, [0, S / 2, -D / 2], [Math.PI / 2, 0, 0]);
+  wall(MAT.ash, S, D, [0, -S / 2, -D / 2], [-Math.PI / 2, 0, 0]);
+  wall(MAT.graphite, D, S, [-S / 2, 0, -D / 2], [0, Math.PI / 2, 0]);
+  wall(MAT.violet, D, S, [S / 2, 0, -D / 2], [0, -Math.PI / 2, 0]);
+  wall(new THREE.MeshStandardMaterial({ map: paperTex, roughness: 1 }), S, S, [0, 0, -D], [0, 0, 0]);
+  const dot = new THREE.Mesh(new THREE.CylinderGeometry(36, 36, 8, 48), dotM); dot.rotation.x = Math.PI / 2; dot.position.z = -D + 4; dot.castShadow = true; g.add(dot);
+  const ipc = card('.frames/f6/ip/0430.jpg', 170, 348); ipc.position.set(760, 60, 0); ipc.rotation.z = -.03; g.add(ipc);
+  const c2 = chip('.frames/f6/ip/0430.jpg', 40, 650, 560, 75, 230); c2.position.set(-760, 150, 0); g.add(c2);
+  const c3 = chip('.frames/f6/xc/0249.jpg', 300, 375, 700, 40, 330); c3.position.set(-300, -330, 0); g.add(c3);
+  return { pose(u) { const k = ease.io3(u / 3.4); camera.position.set(lerp(300, 30, k), lerp(-380, -30, k), lerp(CAMZ * .9, 520, k)); camera.lookAt(0, 0, lerp(-60, -D, k)); key.position.set(-900, 1100, 1700); key.target.position.set(0, 0, 0); } };
+});
+
+// iPhone: Claude taps each item on the simulator, the counter climbs, it circles the footer and writes the note
+hero(29.6, 38.4, 'ip', 430, 880, [[0, 25], [5.2, 300], [6.0, 352], [8.2, 436], [8.8, 460]], 505, (g, c) => {
+  const note = card('.frames/f6/ipnote.jpg', 533, 104, 8); note.position.set(470, -250, 60); g.add(note);
+  return u => { const k = ease.o5((u - 6.0) / .5); note.visible = u > 6.0; note.position.z = 60 + (1 - k) * 160; note.scale.setScalar(.9 + .1 * k); };
+});
+
+// end: the pointer alone on paper, Claude's drawn ring closing around it
+shot(38.4, 42.4, g => {
+  const col = collage(606, 120, [-1500, -900, 1500, 900], [520, 340]); g.add(col);
+  const ptr = pointerMesh(20, 50, [MAT.graphite, MAT.charcoal]); g.add(ptr);
+  const pts = []; for (let i = 0; i <= 200; i++) { const a = -.6 + i / 200 * Math.PI * 2.06; pts.push(new THREE.Vector3(Math.cos(a) * (340 + Math.sin(i * .09) * 8), Math.sin(a) * (250 + i * .12), 4)); }
+  const ringMat = new THREE.MeshStandardMaterial({ color: '#D97757', roughness: .6 });
+  let ringMesh = null;
+  return { pose(u) {
+    camera.position.set(0, -40, CAMZ * (.92 + u * .02)); camera.lookAt(0, 0, 0);
+    const k = ease.o5(u / 1.4); ptr.position.set(0, 0, lerp(420, 80, k)); ptr.rotation.set(lerp(-.9, .22, k), lerp(.8, -.28, k), lerp(.6, .05, k));
+    col.children.forEach(m => { const d = ease.io3((u - .8 - m.userData.delay * .9) / 1.2); m.position.z = m.userData.home.z + d * 0; m.scale.setScalar(1 - d); });
+    const r = ease.io3((u - 1.3) / 1.1); if (ringMesh) { g.remove(ringMesh); ringMesh.geometry.dispose(); ringMesh = null; }
+    if (r > 0.01) { const n = Math.max(2, Math.round(pts.length * r)); ringMesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.slice(0, n)), n * 2, 5, 8), ringMat); ringMesh.castShadow = true; g.add(ringMesh); }
+    key.position.set(-900, 800, 1800); key.target.position.set(0, 0, 0);
+  } };
+});
+
+// ---------- transitions: a large lit pointer sweeps through the lens and carries each cut
+scene.add(camera);
+const WIPES = [3.6, 11.6, 15.2, 22.2, 26.2, 29.6, 38.4], WMAT = [MAT.charcoal, MAT.marble, MAT.charcoal, MAT.stone, MAT.charcoal, MAT.violet, MAT.charcoal];
+const wipe = pointerMesh(70, 140, MAT.charcoal); wipe.castShadow = false; wipe.receiveShadow = false; camera.add(wipe);
+const wipeLight = new THREE.DirectionalLight('#ffffff', 2.2); wipeLight.position.set(-1, 1, 1); camera.add(wipeLight); wipeLight.target = wipe;
+function posWipe(t) {
+  wipe.visible = false; wipeLight.visible = false;
+  for (let i = 0; i < WIPES.length; i++) { const d = t - WIPES[i]; if (d > -.42 && d < .42) {
+    const k = (d + .42) / .84, e = ease.io3(k);
+    wipe.visible = true; wipeLight.visible = true; const m = WMAT[i]; wipe.material = [m === MAT.marble || m === MAT.stone ? m : MAT.graphite, m];
+    wipe.position.set(lerp(1500, -1500, e), lerp(-1100, 1100, e), -650); wipe.rotation.set(.25 - e * .3, -.2 + e * .35, -.5 + e * .5 + (i % 2) * .4);
+  } }
+}
+
+// ---------- render
+let loadedAll = false;
+window.render = async (t) => {
+  if (!loadedAll) { await Promise.all(chipJobs); await new Promise(r => { const chk = () => { const pend = shots.flatMap(s => { const a = []; s.g.traverse(o => o.userData.tex && a.push(o.userData.tex)); return a; }).filter(tx => !tx.image); pend.length ? setTimeout(chk, 50) : r(); }; chk(); }); loadedAll = true; }
+  camera.up.set(0, 1, 0);
+  const s = shots.find(s => t >= s.start && t < s.end) || shots[shots.length - 1];
+  shots.forEach(x => x.g.visible = x === s);
+  ground.visible = !s.g.userData.noGround; key.shadow.radius = 6; key.intensity = 3.1; hemi.intensity = .85;
+  await s.pose(Math.min(t, s.end) - s.start);
+  posWipe(t);
+  renderer.render(scene, camera);
+};
+window.ready = true;
+</script></body></html>

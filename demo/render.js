@@ -4,7 +4,7 @@ const http = require('http'), fs = require('fs'), path = require('path');
 const { execFileSync } = require('child_process');
 const [dir, pg, out, secs, w, h, fpsA, ...snaps] = process.argv.slice(2);
 const fps = +(fpsA || 30), W = +w, H = +h;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 const srv = http.createServer((q, r) => {
   const f = path.join(dir, decodeURIComponent(q.url.split('?')[0]));
   fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return } r.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d) });
@@ -27,7 +27,7 @@ const srv = http.createServer((q, r) => {
     }
   }
   // Software rendering with fixed colour and font settings, so the same t gives the same pixels every run.
-  const b = await chromium.launch({ executablePath: exe, args: ['--disable-gpu', '--disable-gpu-compositing', '--force-color-profile=srgb',
+  const b = await chromium.launch({ executablePath: exe, args: [...(process.env.WEBGL ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--disable-gpu', '--disable-gpu-compositing']), '--force-color-profile=srgb',
     '--disable-lcd-text', '--font-render-hinting=none', '--disable-partial-raster', '--disable-skia-runtime-opts'] });
   const p = await b.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
   p.on('pageerror', e => console.log('ERR', e.message));

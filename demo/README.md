@@ -91,3 +91,11 @@ A designed film built around three real takes; no screen is mocked.
 The takes play as planes on a pale field with a dot grid and graphite hairlines. Hands' pointer opens and closes the film, and one circle carries each cut: Claude's drawn circle becomes the ring on Xcode's error marker, which becomes the iPhone's first checkbox.
 
 Frames come from the recordings, cropped per window into `.frames/f6/` (ignored by git). Render it with `SUB=3 node render.js . film6.html out.mp4 41.8 1920 1080 30`. The iPhone take was recorded with `--apps "Device Hub" --titles "Hands Demo"` so that only the demo simulator window is captured.
+
+## `film7.html`: the crafted launch film (`hands-devs-launch.mp4`, 42 s)
+
+A three.js film in lit 3D: paper, marble, charcoal and stone materials drawn in code, a cut-paper collage, and the Hands pointer as a solid object. The three real agent takes (Claude in Chrome, Codex in Xcode, Claude on the iPhone simulator) play on cards lying in the scene. A large pointer sweeps through the lens to carry each cut.
+
+Shots: pointer over collage, Chrome take, marble slabs, Xcode take, radial composition of all three takes, a tunnel down to one dot, iPhone take, and the pointer alone with Claude's ring drawn around it.
+
+It reads the same `.frames/f6/` sequences as film6. Render with software WebGL: `WEBGL=1 SUB=2 node render.js . film7.html out.mp4 42.4 1920 1080 30`.
