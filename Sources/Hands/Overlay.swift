@@ -478,9 +478,11 @@ final class MarksView: NSView {
         let padX: CGFloat = 12, padY: CGFloat = 7
         let w = ceil(size.width) + padX * 2, h = ceil(size.height) + padY * 2
         let gap: CGFloat = 10
+        // Above first: the pointer's caption card opens below and to the right of the pointer,
+        // so a label below the mark landed on top of it.
         let candidates = [
-            CGPoint(x: box.midX - w / 2, y: box.maxY + gap),
             CGPoint(x: box.midX - w / 2, y: box.minY - gap - h),
+            CGPoint(x: box.midX - w / 2, y: box.maxY + gap),
             CGPoint(x: box.maxX + gap, y: box.midY - h / 2),
             CGPoint(x: box.minX - gap - w, y: box.midY - h / 2),
         ]
