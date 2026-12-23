@@ -1,0 +1,118 @@
+import AppKit
+
+/// Developer check, run by scripts/focus-test.sh on two scratch windows: types 200 letters as the user while
+/// Hands brings the other window in front to type there. Every letter must reach the user's window, in order,
+/// and none the other one. Also checks that a borrowed clipboard comes back byte for byte.
+@MainActor
+enum FocusTest {
+    static func run(user: String, target: String) -> Bool {
+        var ok = clipboard()
+        func app(_ id: String) -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
+        guard let u = app(user), let t = app(target) else { print("FAIL the two test windows aren't open"); return false }
+        UserInput.testMark = 7_413
+        let before = NSWorkspace.shared.frontmostApplication
+        defer { before?.activate() }
+        for (round, midBurst) in [false, true].enumerated() {
+            Thread.sleep(forTimeInterval: UserInput.needed + 0.3)
+            u.activate()
+            for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != u.processIdentifier { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == u.processIdentifier else { print("FAIL couldn't bring the user's test window in front"); return false }
+            let typed = DispatchSemaphore(value: 0)
+            let type = { Thread.detachNewThread { typeAsUser(round); typed.signal() } }
+            let ctx = ActionContext(pid: t.processIdentifier, windowID: Windows.front(of: t.processIdentifier)?.id,
+                                    shot: Shot(url: URL(fileURLWithPath: "/dev/null"), pixelSize: .zero, bounds: .zero), items: [])
+            var sent = 0, message = "wasn't stopped"
+            if !midBurst { DispatchQueue.global().asyncAfter(deadline: .now() + 0.05, execute: type) }
+            let start = Date()
+            do {
+                try ActionRunner.withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: ctx) { hid in
+                    let began = CFAbsoluteTimeGetCurrent()
+                    for i in 0..<60 {
+                        if i == 5, midBurst { type() }
+                        if UserInput.cameBack(since: began) { message = "stopped part-way"; return }
+                        key("X", hid, mark: 0); sent += 1
+                        usleep(15_000)
+                    }
+                }
+            } catch { message = "stopped before typing" }
+            let held = Int(Date().timeIntervalSince(start) * 1000)
+            // Later bursts must be refused while the user goes on typing.
+            var refused = 0
+            for _ in 0..<4 {
+                do { try ActionRunner.withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: ctx) { _ in } } catch { refused += 1 }
+                usleep(100_000)
+            }
+            typed.wait()
+            let pass = message != "wasn't stopped" && refused == 4 && sent < 60
+            print("\(pass ? "PASS" : "FAIL") round \(round + 1), user types \(midBurst ? "during" : "just before") the burst: \(message), \(sent) of 60 sent, user's app back after \(held) ms, \(refused) of 4 later bursts refused")
+            ok = ok && pass
+        }
+        return ok
+    }
+
+    /// The holding part alone, without bringing anything in front: letters typed as the user during a hold must
+    /// all arrive in the scratch window, in order, and nowhere else.
+    static func hold(user: String) -> Bool {
+        guard let u = NSRunningApplication.runningApplications(withBundleIdentifier: user).first else { print("FAIL the test window isn't open"); return false }
+        UserInput.testMark = 7_413
+        _ = UserInput.idle; Thread.sleep(forTimeInterval: 0.4)
+        guard UserInput.idle >= 3 else { print("SKIP the Mac is in use"); return false }
+        let source = CGEventSource(stateID: .hidSystemState)
+        UserInput.hold()
+        // First a key that does nothing (F20), so a broken gate can't type into the user's app.
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 90, keyDown: down)
+            e?.setIntegerValueField(.eventSourceUserData, value: UserInput.testMark); e?.post(tap: .cghidEventTap)
+        }
+        usleep(80_000)
+        guard UserInput.heldCount == 2 else { UserInput.release(to: u.processIdentifier); print("FAIL keys weren't held (\(UserInput.heldCount) of 2)"); return false }
+        for c in "abcdefghijklmnopqrstuvwyzabcdefghijklmnopqrstuvwyz" { key(String(c), source, mark: UserInput.testMark); usleep(3_000) }
+        usleep(50_000)
+        let n = UserInput.heldCount
+        UserInput.release(to: u.processIdentifier)
+        print("\(n == 102 ? "PASS" : "FAIL") \(n) of 102 key events held, none let through")
+        return n == 102
+    }
+
+    nonisolated private static func key(_ s: String, _ source: CGEventSource?, mark: Int64) {
+        let u = Array(s.utf16)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+            e.flags = []
+            e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
+            if mark != 0 { e.setIntegerValueField(.eventSourceUserData, value: mark) }
+            e.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// 200 characters at about 33 a second, faster than anyone types.
+    nonisolated private static func typeAsUser(_ round: Int) {
+        let letters = Array("abcdefghijklmnopqrstuvwyz")
+        let source = CGEventSource(stateID: .hidSystemState)
+        for i in 0..<200 { key(String(letters[(i + round) % letters.count]), source, mark: UserInput.testMark); usleep(30_000) }
+    }
+
+    private static func clipboard() -> Bool {
+        let board = NSPasteboard(name: NSPasteboard.Name("hands-focus-test"))
+        defer { board.releaseGlobally() }
+        func contents() -> [[String: Data]] {
+            (board.pasteboardItems ?? []).map { i in Dictionary(uniqueKeysWithValues: i.types.compactMap { t in i.data(forType: t).map { (t.rawValue, $0) } }) }
+        }
+        let a = NSPasteboardItem(), b = NSPasteboardItem()
+        a.setString("héllo 👋", forType: .string); a.setData(Data("{\\rtf1 hi}".utf8), forType: .rtf)
+        b.setData(Data((0..<200_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }), forType: .png); b.setString("file:///tmp/a.txt", forType: .fileURL)
+        board.clearContents(); board.writeObjects([a, b])
+        let before = contents()
+        let lent = BorrowedClipboard(board)
+        lent.lend("caption 1"); lent.lend("caption 2")
+        let during = board.string(forType: .string) == "caption 2"
+        lent.giveBack()
+        let same = contents() == before && before.count == 2
+        let second = BorrowedClipboard(board)
+        second.lend("caption"); board.clearContents(); board.setString("user's copy", forType: .string); second.giveBack()
+        let kept = board.string(forType: .string) == "user's copy"
+        print("\(during && same ? "PASS" : "FAIL") clipboard comes back byte for byte (2 items, 4 formats)")
+        print("\(kept ? "PASS" : "FAIL") something the user copied meanwhile is kept")
+        return during && same && kept
+    }
+}

@@ -96,7 +96,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 
 - **Badged by agent.** Hands works out the agent from the name its MCP client sends (Claude Code, Codex, Antigravity, Gemini…) or the app it runs inside. The pointer carries that agent's mark, lifted from the agent's own app icon on your Mac (nothing is bundled) or drawn when there's no app, in the agent's colour. Two sessions of the same agent get different shades and a number.
 - **You see each step.** A light sweeps across the window an agent is reading. Clicks leave a ring, drags draw a trail from pick-up to drop, typed text and shortcuts appear in the pointer's card, and scrolls show chevrons.
-- **It never takes over your screen.** Your pointer and keyboard focus stay yours, and Hands won't bring a window forward to type into it. iPhone Mirroring and file panels are the exceptions, and only once you've been away for a minute.
+- **It never takes over your screen.** Your pointer and keyboard focus stay yours, and Hands won't bring a window forward to type into it. iPhone Mirroring and file panels are the exceptions, and only in a pause.
 
 `Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
 
@@ -138,7 +138,7 @@ hands phone '[{"type":"open","app":"com.apple.Preferences"},{"type":"tap","label
 
 ## Known limits
 
-- **iPhone Mirroring and file panels only accept the real pointer.** For those two, Hands borrows it, but only once you've been away from the mouse and keyboard for 60 seconds (`defaults write com.andrewdo.hands pointerIdleSeconds 30` changes that). It lets go when you come back. Use `hands_phone` for an iPhone while you work.
+- **iPhone Mirroring and file panels only accept the real pointer.** For those two, Hands borrows it, for about a second per step, waiting first for a 3-second pause in your typing and mouse use (`defaults write com.andrewdo.hands pointerIdleSeconds 60` makes it wait longer). It lets go when you come back, and anything you typed in that moment is passed on to your own app, in order. A click in that moment is dropped, because the pointer had been moved. Typing into iPhone Mirroring goes through the clipboard, which gets back everything that was on it. Use `hands_phone` for an iPhone while you work.
 - **Apps that draw their own interface** (some pro video and 3D apps, games) expose few buttons, and may ignore background clicks.
 - **Browsers.** In Safari and Chrome, Hands types into fields and web editors, clicks, and scrolls pages and boxes inside them, all in the background. Other Chrome-based browsers (Edge, Brave, Arc) and Electron apps use the same route. Safari doesn't share a page's contents while its window is on another desktop, so Hands asks for the window on the current desktop (it can stay behind other windows). Firefox hasn't been tested.
 - **Typing and key presses only go to an app's active window.** If the agent's window isn't the active one, Hands refuses rather than risk typing into another window.
@@ -151,7 +151,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
 
 ## Check it yourself
 
-`Hands --self-test` checks the iPhone Mirroring swipe and that Hands notices you coming back. `python3 bench/run.py --phone "Your Simulator"` times 10 small Mac tasks and 3 iPhone tasks and checks each result.
+`Hands --self-test` checks the iPhone Mirroring swipe and that Hands notices you coming back. `scripts/focus-test.sh` types into one scratch window while Hands brings another in front, and checks that every letter reaches the right one; it takes the keyboard for about 20 seconds, once the Mac has been idle for a minute. `python3 bench/run.py --phone "Your Simulator"` times 10 small Mac tasks and 3 iPhone tasks and checks each result.
 
 ## Contributing
 

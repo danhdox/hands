@@ -8,6 +8,7 @@ import ImageIO
 //   Hands --capture-test        Captures the screen and lists accessibility items of the frontmost app.
 //   Hands --serve               Only the tool server, for tests. Set HANDS_SUPPORT_DIR for it and its clients.
 //   Hands --self-test           Checks the swipe and the user-is-back detection.
+//   Hands --focus-test <user app id> <target app id>   Types as the user while another app is brought in front (scripts/focus-test.sh).
 //   Hands --demo-overlay        Shows sample marks for 6 seconds.
 //   Hands --record <dir> --apps "A,B"   Records only those apps and Hands' pointers, until <dir>/stop exists. --titles "A,B" keeps only windows whose title contains one of them.
 
@@ -74,6 +75,14 @@ if let dir = argValue("--marks") {
     exit(0)
 } else if args.contains("--self-test") {
     exit(UserInput.selfTest() ? 0 : 1)
+} else if let user = argValue("--hold-test") {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { exit(FocusTest.hold(user: user) ? 0 : 1) } }
+    NSApplication.shared.run()
+} else if let user = argValue("--focus-test"), let target = args.last {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { exit(FocusTest.run(user: user, target: target) ? 0 : 1) } }
+    NSApplication.shared.run()
 } else if args.contains("--serve") {
     guard ProcessInfo.processInfo.environment["HANDS_SUPPORT_DIR"]?.isEmpty == false else { print("Set HANDS_SUPPORT_DIR first."); exit(1) }
     NSApplication.shared.setActivationPolicy(.accessory)

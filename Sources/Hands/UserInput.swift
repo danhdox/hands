@@ -2,12 +2,12 @@ import AppKit
 
 /// Knows when the *user* last touched the mouse or keyboard, as opposed to events Hands or a script posted.
 /// iPhone Mirroring and file panels only take real pointer events, so Hands borrows the pointer there; it
-/// waits until the user is away, and lets go the moment they come back.
+/// waits for a pause in what the user is doing, and lets go the moment they touch anything.
 enum UserInput {
-    /// Seconds without a touch before Hands may borrow the pointer. `defaults write <bundle id> pointerIdleSeconds 30` changes it.
+    /// Seconds without a touch before Hands may borrow the pointer. `defaults write <bundle id> pointerIdleSeconds 60` changes it.
     static var needed: Double {
         let v = UserDefaults.standard.double(forKey: "pointerIdleSeconds")
-        return v > 0 ? v : 60
+        return v > 0 ? v : 3
     }
 
     private static let lock = NSLock()
@@ -25,7 +25,7 @@ enum UserInput {
         guard let port = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, e, _ in
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { UserInput.rearm() }
             // Hardware events come from the kernel (pid 0); posted ones carry the poster's pid.
-            else if e.getIntegerValueField(.eventSourceUnixProcessID) == 0 { UserInput.touched() }
+            else if UserInput.isUser(e), !UserInput.isStill(type, e) { UserInput.touched() }
             return Unmanaged.passUnretained(e)
         }, userInfo: nil) else { return }
         tap = port
@@ -35,6 +35,7 @@ enum UserInput {
         let t = Thread {
             CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
             CGEvent.tapEnable(tap: port, enable: true)
+            if let gate = makeGate() { CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, gate, 0), .commonModes) }
             CFRunLoopRun()
         }
         t.name = "Hands user input"
@@ -43,6 +44,85 @@ enum UserInput {
 
     private static func touched() { lock.lock(); last = CFAbsoluteTimeGetCurrent(); lock.unlock() }
     private static func rearm() { if let tap { CGEvent.tapEnable(tap: tap, enable: true) } }
+
+    /// `--focus-test` marks the typing it fakes, so it counts as the user's.
+    nonisolated(unsafe) static var testMark: Int64 = 0
+    private static func isUser(_ e: CGEvent) -> Bool {
+        e.getIntegerValueField(.eventSourceUnixProcessID) == 0 || (testMark != 0 && e.getIntegerValueField(.eventSourceUserData) == testMark)
+    }
+
+    /// A move that goes nowhere (a mouse resting on the desk sends these) isn't the user.
+    private static func isStill(_ type: CGEventType, _ e: CGEvent) -> Bool {
+        type == .mouseMoved && e.getIntegerValueField(.mouseEventDeltaX) == 0 && e.getIntegerValueField(.mouseEventDeltaY) == 0
+    }
+
+    // MARK: Holding what the user types while another app is briefly in front
+
+    nonisolated(unsafe) private static var gate: CFMachPort?
+    nonisolated(unsafe) private static var holding = false
+    nonisolated(unsafe) private static var holdBegan: CFAbsoluteTime = 0
+    nonisolated(unsafe) private static var held: [CGEvent] = []   // in memory only, never logged
+
+    /// A second tap that can keep events back. It is switched on only for the length of a burst.
+    private static func makeGate() -> CFMachPort? {
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        let port = CGEvent.tapCreate(tap: .cghidEventTap, place: .tailAppendEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, _ in
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { UserInput.rearmGate(); return nil }
+            return UserInput.keepBack(type, e) ? nil : Unmanaged.passUnretained(e)
+        }, userInfo: nil)
+        if let port { CGEvent.tapEnable(tap: port, enable: false) }
+        lock.lock(); gate = port; lock.unlock()
+        return port
+    }
+
+    private static func rearmGate() {
+        lock.lock(); defer { lock.unlock() }
+        if holding, let gate { CGEvent.tapEnable(tap: gate, enable: true) }
+    }
+
+    private static func keepBack(_ type: CGEventType, _ e: CGEvent) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        // Never keep the keyboard for long, whatever has gone wrong.
+        guard holding, CFAbsoluteTimeGetCurrent() - holdBegan < 6, isUser(e) else { return false }
+        // A click is dropped: the pointer was moved, so it isn't where the user meant to click.
+        if [.keyDown, .keyUp, .flagsChanged].contains(type), let copy = e.copy() { held.append(copy) }
+        return true
+    }
+
+    static var heldCount: Int { lock.lock(); defer { lock.unlock() }; return held.count }
+
+    static func hold() {
+        start()
+        lock.lock(); defer { lock.unlock() }
+        holding = true; holdBegan = CFAbsoluteTimeGetCurrent()
+        if let gate { CGEvent.tapEnable(tap: gate, enable: true) }
+    }
+
+    /// Passes on what was held, in order, to the user's app, and stops holding. Keys pressed while this runs join the queue.
+    static func release(to pid: pid_t?) {
+        let inFront = pid == nil || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        var n = 0
+        while true {
+            lock.lock()
+            let batch = held
+            held = []
+            if batch.isEmpty {
+                holding = false
+                if let gate { CGEvent.tapEnable(tap: gate, enable: false) }
+                lock.unlock()
+                break
+            }
+            lock.unlock()
+            for e in batch {
+                e.setIntegerValueField(.eventSourceUserData, value: 0)
+                if let pid, !inFront { e.postToPid(pid) } else { e.post(tap: .cgSessionEventTap) }
+                usleep(2_000)
+            }
+            n += batch.count
+        }
+        if n > 0 { NSLog("Hands: passed on %d key events the user typed meanwhile", n) }
+    }
 
     private static func systemIdle() -> Double {
         [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]
@@ -103,9 +183,9 @@ enum UserInput {
         return ok
     }
 
-    static let busyMessage = "The user is using their Mac, and this window only takes the real mouse and keyboard, so I didn't touch it. Wait until they've been away for a minute, or for an iPhone use hands_phone, which never needs their pointer."
+    static let busyMessage = "The user is using their Mac, and this window only takes the real mouse and keyboard, so I didn't touch it. I waited for a short pause and there wasn't one. Just try the same step again; the user doesn't have to do anything."
 
-    /// Waits a while for the user to step away, then gives up with a clear message.
+    /// Waits for the user to pause (a few seconds without a touch), then gives up with a clear message.
     static func waitUntilAway(upTo seconds: Double = 45) async throws {
         let end = Date().addingTimeInterval(seconds)
         while idle < needed {
@@ -113,6 +193,36 @@ enum UserInput {
             guard needed - idle <= end.timeIntervalSinceNow else { throw HandsError.message(busyMessage) }
             try await Task.sleep(nanoseconds: 250_000_000)
         }
+    }
+}
+
+/// Lends the clipboard to a paste and gives back everything that was on it: every item and every format,
+/// not only plain text. If the user copied something meanwhile, theirs stays.
+final class BorrowedClipboard {
+    private let board: NSPasteboard
+    private let items: [[(NSPasteboard.PasteboardType, Data)]]
+    private var mine: Int?
+
+    init(_ board: NSPasteboard = .general) {
+        self.board = board
+        items = (board.pasteboardItems ?? []).map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } }
+    }
+
+    func lend(_ text: String) {
+        board.clearContents()
+        board.setString(text, forType: .string)
+        mine = board.changeCount
+    }
+
+    func giveBack() {
+        guard let mine, board.changeCount == mine else { return }
+        self.mine = nil
+        board.clearContents()
+        board.writeObjects(items.map { formats in
+            let item = NSPasteboardItem()
+            for (type, data) in formats { item.setData(data, forType: type) }
+            return item
+        })
     }
 }
 

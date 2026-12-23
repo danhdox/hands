@@ -94,12 +94,12 @@ enum ActionRunner {
 
     /// Runs HID-tap events for iPhone Mirroring, raising it above covering windows, verifying frontmost
     /// focus when required (so keystrokes never leak into other apps), warping the pointer with the
-    /// proven 150 ms move delay, and optionally restoring the user's cursor and previous frontmost app.
-    private static func withContinuityHID(
+    /// proven 150 ms move delay, then always giving back the user's cursor and front app. Anything the user
+    /// types meanwhile is held and passed on to their own app, never to this one.
+    static func withContinuityHID(
         at point: CGPoint? = nil,
         needsFocus: Bool = true,
         requireFrontmost: Bool = false,
-        restoreFocus: Bool = true,
         moveDelayMicros: useconds_t = 150_000,
         ctx: ActionContext,
         _ body: (CGEventSource?) throws -> Void
@@ -109,7 +109,26 @@ enum ActionRunner {
         let started = CFAbsoluteTimeGetCurrent()
         let prevMouse = CGEvent(source: nil)?.location
         let prevApp = NSWorkspace.shared.frontmostApplication
-        var activated = false
+        var activated = false, warped = false
+        UserInput.hold()
+        defer {
+            UserInput.logBurst(since: started)
+            // If the user came back, the pointer is already theirs: don't yank it to where it was.
+            if warped, let prevMouse, !UserInput.cameBack(since: started) {
+                usleep(15_000)
+                CGWarpMouseCursorPosition(prevMouse)
+                CGAssociateMouseAndMouseCursorPosition(1)
+            }
+            if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
+                usleep(15_000)
+                bringToFront(prevApp)
+                for _ in 0..<40 {
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier == prevApp.processIdentifier { break }
+                    usleep(25_000)
+                }
+            }
+            UserInput.release(to: prevApp?.processIdentifier)
+        }
         if needsFocus, let app = NSRunningApplication(processIdentifier: ctx.pid) {
             let wasOffScreen = ctx.windowID.flatMap { Windows.find($0)?.onScreen } == false
             if let wid = ctx.windowID, let axWin = AXSnapshot.axWindow(pid: ctx.pid, windowID: wid) {
@@ -139,26 +158,15 @@ enum ActionRunner {
             usleep(120_000)
         }
         let hid = CGEventSource(stateID: .hidSystemState)
+        guard !UserInput.cameBack(since: started) else { throw HandsError.message(UserInput.busyMessage) }
         if let point {
+            warped = true
             CGWarpMouseCursorPosition(point)
             CGAssociateMouseAndMouseCursorPosition(1)
             if let mv = CGEvent(mouseEventSource: hid, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
                 mv.post(tap: .cghidEventTap)
             }
             usleep(moveDelayMicros)
-        }
-        defer {
-            UserInput.logBurst(since: started)
-            // If the user came back, the pointer is already theirs: don't yank it to where it was.
-            if let prevMouse, !UserInput.cameBack(since: started) {
-                usleep(15_000)
-                CGWarpMouseCursorPosition(prevMouse)
-                CGAssociateMouseAndMouseCursorPosition(1)
-            }
-            if restoreFocus, activated, let prevApp, prevApp.processIdentifier != ctx.pid {
-                usleep(15_000)
-                bringToFront(prevApp)
-            }
         }
         guard !UserInput.cameBack(since: started) else { throw HandsError.message(UserInput.busyMessage) }
         try body(hid)
@@ -491,21 +499,12 @@ enum ActionRunner {
         if let point, !confirmed, let blocked = await dangerousClickLabel(item: nil, at: point, ctx: ctx) {
             throw HandsError.message("BLOCKED: refused to tap \"\(blocked)\" to type without explicit confirmation.")
         }
-        let prevApp = NSWorkspace.shared.frontmostApplication
-        let pb = NSPasteboard.general
-        let savedClipboard = pb.string(forType: .string)
-        defer {
-            if let savedClipboard {
-                pb.clearContents()
-                pb.setString(savedClipboard, forType: .string)
-            }
-            if let prevApp, prevApp.processIdentifier != ctx.pid {
-                bringToFront(prevApp)
-            }
-        }
+        let began = CFAbsoluteTimeGetCurrent()
+        let clipboard = BorrowedClipboard()
+        defer { clipboard.giveBack() }
 
         if let point {
-            try withContinuityHID(at: point, needsFocus: true, requireFrontmost: true, restoreFocus: false, moveDelayMicros: 150_000, ctx: ctx) { hid in
+            try withContinuityHID(at: point, needsFocus: true, requireFrontmost: true, moveDelayMicros: 150_000, ctx: ctx) { hid in
                 for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                     guard let e = CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { continue }
                     e.setIntegerValueField(.mouseEventClickState, value: 1)
@@ -525,20 +524,20 @@ enum ActionRunner {
         var verified = false
         var sawAllowPaste = false
         for attempt in 1...2 {
-            pb.clearContents()
-            pb.setString(text, forType: .string)
+            clipboard.lend(text)
             // Universal Clipboard needs ~1.8s to sync to the iPhone before Cmd+V.
             try await Task.sleep(nanoseconds: attempt == 1 ? 1_800_000_000 : 1_400_000_000)
 
-            // Cmd+A to replace any existing text cleanly (so retries never duplicate).
-            try withContinuityHID(needsFocus: true, requireFrontmost: true, restoreFocus: false, ctx: ctx) { hid in
-                postContinuityCmdKey(0, hid: hid)   // kVK_ANSI_A
-            }
-            try await Task.sleep(nanoseconds: 450_000_000)
+            guard !UserInput.cameBack(since: began) else { throw HandsError.message(UserInput.busyMessage) }
 
-            // Cmd+V to paste via Universal Clipboard.
-            try withContinuityHID(needsFocus: true, requireFrontmost: true, restoreFocus: false, ctx: ctx) { hid in
+            // Cmd+A to replace any existing text cleanly (so retries never duplicate), then Cmd+V, in one go:
+            // the wait above and the one below leave the user's own app in front.
+            try withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: ctx) { hid in
+                postContinuityCmdKey(0, hid: hid)   // kVK_ANSI_A
+                usleep(300_000)
+                guard !UserInput.cameBack(since: began) else { throw HandsError.message(UserInput.busyMessage) }
                 postContinuityCmdKey(9, hid: hid)   // kVK_ANSI_V
+                usleep(150_000)
             }
             try await Task.sleep(nanoseconds: 2_800_000_000)
 
