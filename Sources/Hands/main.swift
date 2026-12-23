@@ -75,6 +75,8 @@ if let dir = argValue("--marks") {
     exit(0)
 } else if args.contains("--self-test") {
     exit(UserInput.selfTest() ? 0 : 1)
+} else if args.contains("--gate-test") {
+    exit(MainActor.assumeIsolated { FocusTest.gate() } ? 0 : 1)
 } else if let user = argValue("--hold-test") {
     NSApplication.shared.setActivationPolicy(.accessory)
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { exit(FocusTest.hold(user: user) ? 0 : 1) } }

@@ -122,13 +122,12 @@ enum ActionRunner {
             if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
                 usleep(15_000)
                 bringToFront(prevApp)
-                for _ in 0..<40 {
-                    if NSWorkspace.shared.frontmostApplication?.processIdentifier == prevApp.processIdentifier { break }
-                    usleep(25_000)
-                }
+                UserInput.waitForFocus(prevApp.processIdentifier)
             }
             UserInput.release(to: prevApp?.processIdentifier)
         }
+        // Something typed since the check above: leave their window in front.
+        guard !UserInput.cameBack(since: started) else { throw HandsError.message(UserInput.busyMessage) }
         if needsFocus, let app = NSRunningApplication(processIdentifier: ctx.pid) {
             let wasOffScreen = ctx.windowID.flatMap { Windows.find($0)?.onScreen } == false
             if let wid = ctx.windowID, let axWin = AXSnapshot.axWindow(pid: ctx.pid, windowID: wid) {

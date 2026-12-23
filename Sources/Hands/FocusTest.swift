@@ -17,6 +17,7 @@ enum FocusTest {
             u.activate()
             for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != u.processIdentifier { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == u.processIdentifier else { print("FAIL couldn't bring the user's test window in front"); return false }
+            guard UserInput.waitForFocus(u.processIdentifier) else { print("FAIL the user's test window never got the keyboard"); return false }
             let typed = DispatchSemaphore(value: 0)
             let type = { Thread.detachNewThread { typeAsUser(round); typed.signal() } }
             let ctx = ActionContext(pid: t.processIdentifier, windowID: Windows.front(of: t.processIdentifier)?.id,
@@ -47,6 +48,7 @@ enum FocusTest {
             print("\(pass ? "PASS" : "FAIL") round \(round + 1), user types \(midBurst ? "during" : "just before") the burst: \(message), \(sent) of 60 sent, user's app back after \(held) ms, \(refused) of 4 later bursts refused")
             ok = ok && pass
         }
+        print("DELIVERED \(UserInput.testDelivered)")
         return ok
     }
 
@@ -72,6 +74,56 @@ enum FocusTest {
         UserInput.release(to: u.processIdentifier)
         print("\(n == 102 ? "PASS" : "FAIL") \(n) of 102 key events held, none let through")
         return n == 102
+    }
+
+    /// Where key presses go when a hold starts in the middle of typing. Uses F20, which does nothing, and takes no focus.
+    /// Every press must be either let through or held; none may vanish or arrive by halves.
+    static func gate() -> Bool {
+        UserInput.testMark = 7_413
+        _ = UserInput.idle; Thread.sleep(forTimeInterval: 0.4)
+        let seen = Seen()
+        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, e, info in
+            if e.getIntegerValueField(.eventSourceUserData) == 7_413 { Unmanaged<Seen>.fromOpaque(info!).takeUnretainedValue().add(type == .keyDown) }
+            return Unmanaged.passUnretained(e)
+        }, userInfo: Unmanaged.passUnretained(seen).toOpaque()) else { return false }
+        Thread.detachNewThread { CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes); CFRunLoopRun() }
+        usleep(200_000)
+        let source = CGEventSource(stateID: .hidSystemState)
+        var bad = 0
+        for trial in 0..<20 {
+            seen.reset()
+            let done = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                for _ in 0..<8 {
+                    for down in [true, false] {
+                        let e = CGEvent(keyboardEventSource: source, virtualKey: 90, keyDown: down)
+                        e?.setIntegerValueField(.eventSourceUserData, value: 7_413); e?.post(tap: .cghidEventTap)
+                    }
+                    usleep(20_000)
+                }
+                done.signal()
+            }
+            usleep(useconds_t(40_000 + trial * 1_000))
+            let t = CFAbsoluteTimeGetCurrent()
+            UserInput.hold()
+            let ms = (CFAbsoluteTimeGetCurrent() - t) * 1000
+            done.wait(); usleep(60_000)
+            let held = UserInput.heldTypes
+            UserInput.dropHeld()
+            let (d, u) = seen.counts
+            let hd = held.filter { $0 }.count, hu = held.count - hd
+            if d + hd != 8 || u + hu != 8 || d != u { bad += 1; print("  trial \(trial): through \(d) down \(u) up, held \(hd) down \(hu) up, of 8 each (hold took \(String(format: "%.1f", ms)) ms)") }
+        }
+        print("\(bad == 0 ? "PASS" : "FAIL") \(20 - bad) of 20 holds started mid-typing without losing or splitting a key")
+        return bad == 0
+    }
+
+    private final class Seen: @unchecked Sendable {
+        private let lock = NSLock(); private var d = 0, u = 0
+        func add(_ down: Bool) { lock.lock(); if down { d += 1 } else { u += 1 }; lock.unlock() }
+        func reset() { lock.lock(); d = 0; u = 0; lock.unlock() }
+        var counts: (Int, Int) { lock.lock(); defer { lock.unlock() }; return (d, u) }
     }
 
     nonisolated private static func key(_ s: String, _ source: CGEventSource?, mark: Int64) {

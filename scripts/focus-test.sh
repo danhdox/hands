@@ -10,11 +10,15 @@ trap cleanup EXIT
 cat > "$DIR/w.swift" <<'SWIFT'
 import AppKit
 final class D: NSObject, NSApplicationDelegate, NSTextViewDelegate {
-    let out = Bundle.main.bundlePath + ".txt"; var w: NSWindow!
+    let out = Bundle.main.bundlePath + ".txt"; var w: NSWindow!; var log = ""
     func applicationDidFinishLaunching(_ n: Notification) {
         w = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 420, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         let t = NSTextView(frame: w.contentView!.bounds); t.isAutomaticTextReplacementEnabled = false; t.isAutomaticSpellingCorrectionEnabled = false
         t.delegate = self; w.contentView!.addSubview(t); w.title = "Hands focus test"; w.makeFirstResponder(t); w.makeKeyAndOrderFront(nil)
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
+            self.log += (e.characters ?? "") + (e.type == .keyDown ? "↓" : "↑") + (e.isARepeat ? "R " : " ")
+            try? self.log.write(toFile: self.out + ".keys", atomically: true, encoding: .utf8); return e
+        }
         try? "".write(toFile: out, atomically: true, encoding: .utf8)
     }
     func textDidChange(_ n: Notification) { try? (n.object as! NSTextView).string.write(toFile: out, atomically: true, encoding: .utf8) }
@@ -54,5 +58,6 @@ leak = target.replace("X", "")
 print("PASS" if not leak else "FAIL", f"the other window has {len(target)} letters from Hands and {len(leak)} of the user's")
 sys.exit(user != want or bool(leak))
 PY
+[ $OK = 0 ] || { echo "  first keys the user's window saw: $(cut -c1-60 "$DIR/user.app.txt.keys")"; }
 grep "Hands:" "$DIR/log" | sed 's/.*Hands: /  /' || true
 exit $OK
