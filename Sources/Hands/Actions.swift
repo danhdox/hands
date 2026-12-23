@@ -29,8 +29,9 @@ struct ActionContext {
 }
 
 /// Carries out actions in the background: through accessibility first, then by sending
-/// events straight to the target app. The user's own mouse pointer and keyboard focus
-/// are never moved, so he can keep working while agents run.
+/// events straight to the target app, so the user's own mouse pointer and keyboard focus stay put.
+/// The exception is iPhone Mirroring, which only takes the real pointer: it is borrowed when the user
+/// is away and given back at once.
 /// Hard limit that holds whatever the model says: never types into password fields.
 @MainActor
 enum ActionRunner {
@@ -104,6 +105,8 @@ enum ActionRunner {
         _ body: (CGEventSource?) throws -> Void
     ) throws {
         try ensureContinuityTrust()
+        guard UserInput.idle >= UserInput.needed else { throw HandsError.message(UserInput.busyMessage) }
+        let started = CFAbsoluteTimeGetCurrent()
         let prevMouse = CGEvent(source: nil)?.location
         let prevApp = NSWorkspace.shared.frontmostApplication
         var activated = false
@@ -145,7 +148,9 @@ enum ActionRunner {
             usleep(moveDelayMicros)
         }
         defer {
-            if let prevMouse {
+            UserInput.logBurst(since: started)
+            // If the user came back, the pointer is already theirs: don't yank it to where it was.
+            if let prevMouse, !UserInput.cameBack(since: started) {
                 usleep(15_000)
                 CGWarpMouseCursorPosition(prevMouse)
                 CGAssociateMouseAndMouseCursorPosition(1)
@@ -155,6 +160,7 @@ enum ActionRunner {
                 bringToFront(prevApp)
             }
         }
+        guard !UserInput.cameBack(since: started) else { throw HandsError.message(UserInput.busyMessage) }
         try body(hid)
     }
 
@@ -185,6 +191,8 @@ enum ActionRunner {
         var dragEnd = dragTarget(of: action, in: ctx)
         let name = item.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
 
+        // Mirroring needs the real pointer, so never take it while the user is at their Mac.
+        if !dryRun, action.type != "wait", isContinuity(ctx.pid) { try await UserInput.waitUntilAway() }
         if isContinuity(ctx.pid), action.type != "wait" {
             try ensureContinuityTrust()
             let fresh = try await freshContinuityWindow(ctx: ctx)
@@ -240,11 +248,8 @@ enum ActionRunner {
                         throw HandsError.message("BLOCKED: refused to swipe near \"\(blocked)\" without explicit confirmation.")
                     }
                 }
-                let dy = Double(from.y - to.y) / 14.0
-                let dx = Double(from.x - to.x) / 14.0
                 let center = CGPoint(x: effectiveCtx.shot.bounds.midX, y: effectiveCtx.shot.bounds.midY)
-                let res = try await scroll(dy: abs(dy) >= 0.5 ? dy : 0, dx: abs(dx) >= 0.5 ? dx : 0, at: center, confirmed: action.confirmed == true, ctx: effectiveCtx)
-                return "swiped via scroll-wheel (\(res))"
+                return try mirrorSwipe(dy: Double(from.y - to.y), dx: Double(from.x - to.x), at: center, ctx: effectiveCtx)
             }
             // A slider (or anything with a range) is set directly: reliable, and works in the background.
             if let item, let v = sliderValue(item, at: to) {
@@ -824,7 +829,7 @@ enum ActionRunner {
         "confirm order", "place order", "submit order",
     ]
 
-    private static var blockedExactLabels: Set<String> {
+    static var blockedExactLabels: Set<String> {
         var labels = defaultBlockedLabels
         let custom = Config.supportDir.appendingPathComponent("forbidden-buttons.txt")
         if let raw = try? String(contentsOf: custom, encoding: .utf8) {
@@ -959,6 +964,18 @@ enum ActionRunner {
 
     // MARK: Scrolling
 
+    /// Swipes the mirrored iPhone and closes the gesture, so the page never stays locked.
+    private static func mirrorSwipe(dy: Double, dx: Double, at p: CGPoint, ctx: ActionContext) throws -> String {
+        // iOS follows one axis at a time, so send the larger one.
+        let vertical = abs(dy) >= abs(dx)
+        var finished = true
+        try withContinuityHID(at: p, needsFocus: true, requireFrontmost: true, moveDelayMicros: 150_000, ctx: ctx) { hid in
+            finished = MirrorSwipe.post(dy: vertical ? dy : 0, dx: vertical ? 0 : dx, at: p, source: hid)
+        }
+        guard finished else { throw HandsError.message("Stopped part-way through the swipe because the user came back to their Mac. Look again before going on.") }
+        return "scrolled \(vertical ? (dy > 0 ? "down" : "up") : (dx > 0 ? "right" : "left"))"
+    }
+
     /// Scrolls whatever is under `p`, the way the user's scroll wheel would, and checks it moved.
     /// Tries wheel clicks sent to that app, then the scroll area's own scroll bar through
     /// accessibility, then smooth trackpad-style scrolling, which some apps only follow.
@@ -971,23 +988,9 @@ enum ActionRunner {
             if !confirmed, let blocked = await dangerousClickLabel(item: nil, at: p, ctx: ctx) {
                 throw HandsError.message("BLOCKED: refused to scroll near \"\(blocked)\" without explicit confirmation.")
             }
-            try withContinuityHID(at: p, needsFocus: true, requireFrontmost: true, moveDelayMicros: 150_000, ctx: ctx) { hid in
-                let rows = min(90, Int(abs(dy).rounded()))
-                let cols = min(90, Int(abs(dx).rounded()))
-                let count = max(1, max(rows, cols))
-                let horizontal = cols > 0
-                for i in 0..<count {
-                    // Negative wheel1 moves further down a list (finger swipe up), matching proven scroll.swift.
-                    let v: Int32 = i < rows ? (dy > 0 ? -8 : 8) : 0
-                    let h: Int32 = i < cols ? (dx > 0 ? -8 : 8) : 0
-                    guard v != 0 || h != 0,
-                          let e = CGEvent(scrollWheelEvent2Source: hid, units: .line, wheelCount: horizontal ? 2 : 1, wheel1: v, wheel2: h, wheel3: 0) else { continue }
-                    e.location = p
-                    e.post(tap: .cghidEventTap)
-                    usleep(30_000)
-                }
-            }
-            return "scrolled \(dir)"
+            // One "line" is about 60 points of page; the longest swipe is just under a screen and a half.
+            func px(_ v: Double) -> Double { max(-1400, min(1400, v * 60)) }
+            return try mirrorSwipe(dy: px(dy), dx: px(dx), at: p, ctx: ctx)
         }
         let area = scrollArea(at: p, ctx: ctx)
         let bar = area.flatMap { AXSnapshot.element($0, vertical ? "AXVerticalScrollBar" : "AXHorizontalScrollBar") }

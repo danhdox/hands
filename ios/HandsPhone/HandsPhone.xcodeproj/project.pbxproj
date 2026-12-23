@@ -1,0 +1,396 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		9C01811C84AFD7112BB45EFD /* HandsPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D07FF86E28BBD2F898411F76 /* HandsPhoneApp.swift */; };
+		AF7B7BE9ADD6806A934F3B84 /* HandsRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 607E9AC3A801D7D751C25BBA /* HandsRunner.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		EE391890151A0CD7A6B0D6DD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 35A0206D550D924820A4052E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9EA7B3C6B0458DB6B47CEB37;
+			remoteInfo = HandsPhone;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		445B3B87D31C66511E8560F1 /* HandsPhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HandsPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		607E9AC3A801D7D751C25BBA /* HandsRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandsRunner.swift; sourceTree = "<group>"; };
+		7E3AE0C21F60665D81568EEA /* HandsPhoneRunner.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HandsPhoneRunner.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D07FF86E28BBD2F898411F76 /* HandsPhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandsPhoneApp.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		19BCFCD56000808BE7C68650 /* Runner */ = {
+			isa = PBXGroup;
+			children = (
+				607E9AC3A801D7D751C25BBA /* HandsRunner.swift */,
+			);
+			path = Runner;
+			sourceTree = "<group>";
+		};
+		26AAE1A0644417F01E411FBD /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				445B3B87D31C66511E8560F1 /* HandsPhone.app */,
+				7E3AE0C21F60665D81568EEA /* HandsPhoneRunner.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		488147CDDB813C10B7B384EF /* App */ = {
+			isa = PBXGroup;
+			children = (
+				D07FF86E28BBD2F898411F76 /* HandsPhoneApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		CBB0094A7372C5DE9BF0B5D8 = {
+			isa = PBXGroup;
+			children = (
+				488147CDDB813C10B7B384EF /* App */,
+				19BCFCD56000808BE7C68650 /* Runner */,
+				26AAE1A0644417F01E411FBD /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		9EA7B3C6B0458DB6B47CEB37 /* HandsPhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D7D5D723079A46B155A1D48A /* Build configuration list for PBXNativeTarget "HandsPhone" */;
+			buildPhases = (
+				D997234D9288A9636731A96E /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HandsPhone;
+			packageProductDependencies = (
+			);
+			productName = HandsPhone;
+			productReference = 445B3B87D31C66511E8560F1 /* HandsPhone.app */;
+			productType = "com.apple.product-type.application";
+		};
+		E8A39932291A1DA6A5B2D844 /* HandsPhoneRunner */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F786C2134922A8F326F88AB5 /* Build configuration list for PBXNativeTarget "HandsPhoneRunner" */;
+			buildPhases = (
+				01B5563ACF1310A1629665B6 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				66782A215B4F8AD01999CB63 /* PBXTargetDependency */,
+			);
+			name = HandsPhoneRunner;
+			packageProductDependencies = (
+			);
+			productName = HandsPhoneRunner;
+			productReference = 7E3AE0C21F60665D81568EEA /* HandsPhoneRunner.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		35A0206D550D924820A4052E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					9EA7B3C6B0458DB6B47CEB37 = {
+						ProvisioningStyle = Automatic;
+					};
+					E8A39932291A1DA6A5B2D844 = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = 9EA7B3C6B0458DB6B47CEB37;
+					};
+				};
+			};
+			buildConfigurationList = 6B06ACDF60B1DBEA27BE728E /* Build configuration list for PBXProject "HandsPhone" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = CBB0094A7372C5DE9BF0B5D8;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 26AAE1A0644417F01E411FBD /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				9EA7B3C6B0458DB6B47CEB37 /* HandsPhone */,
+				E8A39932291A1DA6A5B2D844 /* HandsPhoneRunner */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		01B5563ACF1310A1629665B6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AF7B7BE9ADD6806A934F3B84 /* HandsRunner.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D997234D9288A9636731A96E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9C01811C84AFD7112BB45EFD /* HandsPhoneApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		66782A215B4F8AD01999CB63 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9EA7B3C6B0458DB6B47CEB37 /* HandsPhone */;
+			targetProxy = EE391890151A0CD7A6B0D6DD /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		065ACFC185D9938B25F46B19 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HANDS_PHONE_ID = app.hands.phone;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		301006731B1B2514A42438FB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(HANDS_PHONE_ID).runner";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HandsPhone;
+			};
+			name = Release;
+		};
+		4A8CA00AA5FE58A793732344 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(HANDS_PHONE_ID).runner";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HandsPhone;
+			};
+			name = Debug;
+		};
+		B8CA9B8B821B47B2D2977A10 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_CFBundleDisplayName = Hands;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(HANDS_PHONE_ID)";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C806BB82C0E785FF427AFE89 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HANDS_PHONE_ID = app.hands.phone;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D05756FCBA1F0EB05602987B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_CFBundleDisplayName = Hands;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(HANDS_PHONE_ID)";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6B06ACDF60B1DBEA27BE728E /* Build configuration list for PBXProject "HandsPhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C806BB82C0E785FF427AFE89 /* Debug */,
+				065ACFC185D9938B25F46B19 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D7D5D723079A46B155A1D48A /* Build configuration list for PBXNativeTarget "HandsPhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B8CA9B8B821B47B2D2977A10 /* Debug */,
+				D05756FCBA1F0EB05602987B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F786C2134922A8F326F88AB5 /* Build configuration list for PBXNativeTarget "HandsPhoneRunner" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4A8CA00AA5FE58A793732344 /* Debug */,
+				301006731B1B2514A42438FB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 35A0206D550D924820A4052E /* Project object */;
+}

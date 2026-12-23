@@ -21,12 +21,17 @@ IDENTITY="${IDENTITY:--}"
 swift build -c release --package-path "$ROOT" --scratch-path "$BUILD"
 BIN_DIR="$(swift build -c release --package-path "$ROOT" --scratch-path "$BUILD" --show-bin-path)"
 
-if pgrep -x Hands >/dev/null; then pkill -x Hands; sleep 0.5; fi
+# Stop only the app. `Hands --mcp` helpers belong to open agent sessions and reconnect to the new app by themselves.
+for PID in $(pgrep -x Hands || true); do
+  case "$(ps -o args= -p "$PID")" in *" --"*) ;; *) kill "$PID" 2>/dev/null || true ;; esac
+done
+sleep 0.5
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Hands" "$APP/Contents/MacOS/Hands"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+rsync -a --exclude '._*' --exclude xcuserdata --exclude project.yml "$ROOT/ios/HandsPhone" "$APP/Contents/Resources/"
 if [ -n "${HANDS_BUNDLE_ID:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $HANDS_BUNDLE_ID" "$APP/Contents/Info.plist"
 fi

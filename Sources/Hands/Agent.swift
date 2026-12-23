@@ -220,7 +220,18 @@ final class Agent: ObservableObject, Identifiable {
         return (window, shot, items, situation)
     }
 
+    /// What appeared and went away since the last look, so the model needn't compare two long lists itself.
+    static func changes(from old: [AXItem], to new: [AXItem]) -> String? {
+        guard !old.isEmpty else { return nil }
+        func names(_ items: [AXItem]) -> [String] { items.filter { !$0.title.isEmpty }.map { "\($0.role) \"\($0.title.prefix(60))\"" } }
+        let a = Set(names(old)), b = Set(names(new))
+        let came = names(new).filter { !a.contains($0) }.prefix(12), went = names(old).filter { !b.contains($0) }.prefix(12)
+        if came.isEmpty && went.isEmpty { return "Since your last look no named element appeared or went away." }
+        return "Since your last look" + (came.isEmpty ? "" : ", new: " + came.joined(separator: ", ")) + (went.isEmpty ? "" : (came.isEmpty ? ", " : "; ") + "gone: " + went.joined(separator: ", ")) + "."
+    }
+
     private func loop(_ firstPrompt: String, usingHead: Bool = false) async {
+        var lastItems: [AXItem] = []
         var prompt = firstPrompt
         var failures = 0
         do {
@@ -242,6 +253,8 @@ final class Agent: ObservableObject, Identifiable {
                     let situation: Situation
                     let t0 = Date()
                     (window, shot, items, situation) = try await observe()
+                    if step > 0, let change = Agent.changes(from: lastItems, to: items) { prompt += "\n\n" + change }
+                    lastItems = items
                     let t1 = Date()
                     if Config.allowActions, !teaching, [.claude, .codex, .agy, .gemini].contains(Config.backend) {
                         // Act on each action the moment the model has written it, while the rest streams in.

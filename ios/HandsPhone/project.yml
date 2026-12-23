@@ -1,0 +1,28 @@
+name: HandsPhone
+options:
+  bundleIdPrefix: app.hands.phone
+  deploymentTarget: { iOS: "17.0" }
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+    HANDS_PHONE_ID: app.hands.phone
+    SWIFT_VERSION: "5.10"
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  HandsPhone:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: "$(HANDS_PHONE_ID)", INFOPLIST_KEY_UILaunchScreen_Generation: YES, INFOPLIST_KEY_CFBundleDisplayName: Hands } }
+  HandsPhoneRunner:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Runner]
+    dependencies: [{ target: HandsPhone }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: "$(HANDS_PHONE_ID).runner", TEST_TARGET_NAME: HandsPhone } }
+settingGroups: {}
+schemes:
+  HandsPhone:
+    build: { targets: { HandsPhone: all, HandsPhoneRunner: [test] } }
+    test: { targets: [HandsPhoneRunner] }

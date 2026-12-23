@@ -99,7 +99,11 @@ enum AXSnapshot {
                 role = "AXTextArea"
             }
             if roles.contains(role), let f = frame(el), f.width > 3, f.height > 3, f.intersects(bounds) {
-                let label = title(of: el, role: role)
+                var label = title(of: el, role: role)
+                // A named read-out ("Edit field" in Calculator) is only useful with what it reads.
+                if role == "AXStaticText", let v = string(el, kAXValueAttribute as String), !v.isEmpty, !label.isEmpty, !v.hasPrefix(label), !label.contains(v) {
+                    label += ": " + v.prefix(80)
+                }
                 let key = "\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))"
                 if !(role == "AXStaticText" && label.isEmpty), !seenFrames.contains(key) {
                     seenFrames.insert(key)

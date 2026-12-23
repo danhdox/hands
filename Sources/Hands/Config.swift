@@ -261,6 +261,12 @@ enum Config {
 
     /// Working directory for headless assistant runs; screenshots live under it.
     static var supportDir: URL {
+        // A test server (`Hands --serve`) and its clients keep their socket and files apart from the real app's.
+        if let dir = ProcessInfo.processInfo.environment["HANDS_SUPPORT_DIR"], !dir.isEmpty {
+            let u = URL(fileURLWithPath: dir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+            return u
+        }
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Hands", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)

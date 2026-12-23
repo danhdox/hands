@@ -6,6 +6,8 @@ import ImageIO
 //   Hands --do "task"           Runs a task as if spoken.   Hands --panel   Opens the panel.
 //   Hands --bubble "text"       Streams text into the bubble, for design checks.
 //   Hands --capture-test        Captures the screen and lists accessibility items of the frontmost app.
+//   Hands --serve               Only the tool server, for tests. Set HANDS_SUPPORT_DIR for it and its clients.
+//   Hands --self-test           Checks the swipe and the user-is-back detection.
 //   Hands --demo-overlay        Shows sample marks for 6 seconds.
 //   Hands --record <dir> --apps "A,B"   Records only those apps and Hands' pointers, until <dir>/stop exists. --titles "A,B" keeps only windows whose title contains one of them.
 
@@ -70,6 +72,17 @@ if let dir = argValue("--marks") {
     }
     print("nodes:", n)
     exit(0)
+} else if args.contains("--self-test") {
+    exit(UserInput.selfTest() ? 0 : 1)
+} else if args.contains("--serve") {
+    guard ProcessInfo.processInfo.environment["HANDS_SUPPORT_DIR"]?.isEmpty == false else { print("Set HANDS_SUPPORT_DIR first."); exit(1) }
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let server = MainActor.assumeIsolated {
+        let host = ToolHost(hud: Buddy(), speaker: Speaker())
+        return ControlServer { await host.handle($0) }
+    }
+    server.start()
+    withExtendedLifetime(server) { NSApplication.shared.run() }
 } else if args.contains("--mcp") {
     MCPBridge.run()
 } else if args.count > 1 && (args[1] == "--cli" || CLIBridge.subcommands.contains(args[1])) {
