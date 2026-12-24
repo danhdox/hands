@@ -183,7 +183,13 @@ enum ActionFeedback {
             return nil
         }
         cursor.move(to: t)
-        cursor.say(label)
+        // The pointer floats above every window, so name the app when it is behind another one there.
+        // Otherwise it looks like the agent is clicking whatever is in front.
+        if let id = ctx.windowID, let w = Windows.find(id), let front = Windows.covering(id, pid: ctx.pid, at: t) {
+            cursor.say("\(label) in \(w.app) (behind \(front))")
+        } else {
+            cursor.say(label)
+        }
         // Let the pointer get there before the action lands, so people see where it acts
         // instead of the result appearing first and the pointer arriving after (capped, to stay quick).
         let wait = min(cursor.arrival, 0.6)

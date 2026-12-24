@@ -109,6 +109,12 @@ enum ActionRunner {
         let started = CFAbsoluteTimeGetCurrent()
         let prevMouse = CGEvent(source: nil)?.location
         let prevApp = NSWorkspace.shared.frontmostApplication
+        // Bringing a window forward from another desktop slides the whole screen over there.
+        // Never do that to someone who is at their Mac.
+        if needsFocus, prevApp?.processIdentifier != ctx.pid, UserInput.idle < UserInput.awaySeconds,
+           ctx.windowID.flatMap({ Windows.find($0)?.onScreen }) == false {
+            throw HandsError.message(UserInput.otherDesktopMessage)
+        }
         var activated = false, warped = false
         UserInput.hold()
         defer {

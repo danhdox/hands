@@ -42,6 +42,21 @@ struct WindowInfo {
 }
 
 enum Windows {
+    /// The app whose window hides this one at a point, or nil if it can be seen there.
+    static func covering(_ id: CGWindowID, pid: pid_t, at p: CGPoint) -> String? {
+        guard let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements], id) as? [[String: Any]] else { return nil }
+        for w in above {
+            // Ordinary windows only: overlays and the menu bar sit on other layers and are mostly see-through.
+            guard w[kCGWindowLayer as String] as? Int == 0, let owner = w[kCGWindowOwnerPID as String] as? pid_t, owner != pid, owner != getpid(),
+                  (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+            if CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(p) {
+                return w[kCGWindowOwnerName as String] as? String ?? "another window"
+            }
+        }
+        return nil
+    }
+
     /// Ordinary app windows on every desktop, front to back for the current one.
     static func all() -> [WindowInfo] {
         let me = getpid()

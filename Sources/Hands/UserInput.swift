@@ -232,6 +232,10 @@ enum UserInput {
 
     static let busyMessage = "The user is using their Mac, and this window only takes the real mouse and keyboard, so I didn't touch it. I waited for a short pause and there wasn't one. Just try the same step again; the user doesn't have to do anything."
 
+    /// How long without a touch before Hands may switch desktops to reach a window: the user has left the Mac.
+    static let awaySeconds: Double = 120
+    static let otherDesktopMessage = "This window is on another desktop, and using it would slide the user's screen over there, so I didn't touch it. Don't keep retrying. Use hands_phone if the user has agreed to it, or tell them this can go on once they drag the window to the desktop they're on, or when they've been away from the Mac for 2 minutes."
+
     /// Waits for the user to pause (a few seconds without a touch), then gives up with a clear message.
     static func waitUntilAway(upTo seconds: Double = 45) async throws {
         let end = Date().addingTimeInterval(seconds)
