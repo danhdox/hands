@@ -190,10 +190,19 @@ final class ToolHost {
         }
         seats[current]?.lastUsed = Date()
         // How long Hands itself took, for benchmarks (`hands … --json` shows it; MCP clients don't see it).
-        let started = Date()
+        // `cpu_ms` is the processor time Hands used meanwhile, which a busy Mac doesn't stretch the way it stretches `ms`.
+        let started = Date(), cpu = ToolHost.cpuMs()
         var out = await run(tool, args)
         out["ms"] = Int(Date().timeIntervalSince(started) * 1000)
+        out["cpu_ms"] = ToolHost.cpuMs() - cpu
         return out
+    }
+
+    /// Processor time this process has used so far (user and system), in milliseconds.
+    private static func cpuMs() -> Int {
+        var u = rusage()
+        getrusage(RUSAGE_SELF, &u)
+        return (Int(u.ru_utime.tv_sec) + Int(u.ru_stime.tv_sec)) * 1000 + (Int(u.ru_utime.tv_usec) + Int(u.ru_stime.tv_usec)) / 1000
     }
 
     private func run(_ tool: String, _ args: [String: Any]) async -> [String: Any] {
