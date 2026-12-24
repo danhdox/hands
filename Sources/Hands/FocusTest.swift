@@ -138,7 +138,9 @@ enum FocusTest {
     }
 
     /// Where key presses go when a hold starts in the middle of typing. Uses F20, which does nothing, and takes no focus.
-    /// Every press must be either let through or held; none may vanish or arrive by halves.
+    /// Every key-down and key-up must be either let through or held, never lost and never both. One press may
+    /// straddle the start: its key-down already past when the hold began, its key-up held and passed on afterwards
+    /// (a key takes a few milliseconds to travel, and a real key stays down for far longer). Never the other way round.
     static func gate() -> Bool {
         // Holds back the keyboard for a fifth of a second at a time, so it waits for the user to pause.
         func quiet() -> Double { [CGEventType.mouseMoved, .leftMouseDown, .keyDown, .scrollWheel].map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0 }
@@ -199,10 +201,10 @@ enum FocusTest {
             UserInput.dropHeld()
             let (d, u) = seen.counts
             let hd = held.filter { $0 }.count, hu = held.count - hd
-            if d + hd != 8 || u + hu != 8 || d != u { bad += 1; print("  trial \(trial): through \(d) down \(u) up, held \(hd) down \(hu) up, of 8 each (hold took \(String(format: "%.1f", ms)) ms)") }
+            if d + hd != 8 || u + hu != 8 || u > d || d - u > 1 { bad += 1; print("  trial \(trial): through \(d) down \(u) up, held \(hd) down \(hu) up, of 8 each (hold took \(String(format: "%.1f", ms)) ms)") }
         }
         saveTrace()
-        print("\(bad == 0 ? "PASS" : "FAIL") \(20 - bad) of 20 holds started mid-typing without losing or splitting a key")
+        print("\(bad == 0 ? "PASS" : "FAIL") \(20 - bad) of 20 holds started mid-typing without losing a key, doubling one, or letting a key-up past whose key-down was held")
         return bad == 0 && cold
     }
 
