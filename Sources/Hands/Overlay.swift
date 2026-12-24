@@ -385,7 +385,7 @@ final class OverlayController {
         let view = MarksView(frame: NSRect(origin: .zero, size: screen.frame.size), color: color)
         window.contentView = view
         window.setFrame(screen.frame, display: false)
-        window.orderFrontRegardless()
+        if !Config.noOverlay { window.orderFrontRegardless() }
         let h = (window, view, bounds, screen.backingScaleFactor)
         hosts[id] = h
         born[id] = CACurrentMediaTime()

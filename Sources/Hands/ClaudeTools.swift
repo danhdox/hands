@@ -189,6 +189,14 @@ final class ToolHost {
             else { return ["error": ToolHost.stoppedMessage] }
         }
         seats[current]?.lastUsed = Date()
+        // How long Hands itself took, for benchmarks (`hands … --json` shows it; MCP clients don't see it).
+        let started = Date()
+        var out = await run(tool, args)
+        out["ms"] = Int(Date().timeIntervalSince(started) * 1000)
+        return out
+    }
+
+    private func run(_ tool: String, _ args: [String: Any]) async -> [String: Any] {
         do {
             switch tool {
             case "windows": return ["text": windowsText()]
@@ -350,6 +358,9 @@ final class ToolHost {
         let appName = NSRunningApplication(processIdentifier: ctx.pid)?.localizedName ?? (args["app"] as? String)
         var notes: [String] = []
         var didBlindClick = false
+        // Per action: milliseconds showing it (pointer glide, typing in the card) and doing it.
+        var stepMs: [[Int]] = []
+        func ms(_ since: Date) -> Int { Int(Date().timeIntervalSince(since) * 1000) }
         struct PendingLog {
             let action: Action
             let app: String?
@@ -428,6 +439,7 @@ final class ToolHost {
                 pendingLogs.append(PendingLog(action: action, app: w.app, windowID: w.id, point: nil, beforeShot: look.shot.url.path, result: msg, error: nil))
             default:
                 seats[current]?.hide?.cancel()
+                let t0 = Date()
                 let shown: CGPoint?
                 if dryRun {
                     shown = ActionRunner.target(of: action, in: ctx)
@@ -435,6 +447,7 @@ final class ToolHost {
                     shown = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
                                                             label: ActionFeedback.label(for: action, in: ctx))
                 }
+                let t1 = Date()
                 do {
                     let res: String
                     if !dryRun, action.type == "click" || action.type == "double_click", action.element == nil,
@@ -445,6 +458,7 @@ final class ToolHost {
                     } else {
                         res = try await ActionRunner.perform(action, in: ctx, dryRun: dryRun)
                     }
+                    stepMs.append([Int(t1.timeIntervalSince(t0) * 1000), ms(t1)])
                     notes.append(res)
                     pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: shown, beforeShot: ctx.shot.url.path, result: res, error: nil))
                     if !dryRun {
@@ -452,6 +466,7 @@ final class ToolHost {
                         if action.type == "click" || action.type == "double_click" { didBlindClick = true }
                     }
                 } catch {
+                    stepMs.append([Int(t1.timeIntervalSince(t0) * 1000), ms(t1)])
                     if !dryRun {
                         ActionFeedback.after(action, at: shown, ctx: ctx, cursor: cursor, color: color, error: error.localizedDescription)
                     }
@@ -461,7 +476,7 @@ final class ToolHost {
                     let failText = notes.joined(separator: "\n") + "\nStopped at the failure."
                     if lookAfter, let (_, fresh) = try? await capture(ctx.windowID.flatMap { Windows.find($0) }) {
                         flushLogs(afterShot: fresh.shot.url.path)
-                        var out: [String: Any] = ["text": failText, "image_path": fresh.shot.url.path]
+                        var out: [String: Any] = ["text": failText, "image_path": fresh.shot.url.path, "steps_ms": stepMs]
                         if includeImage {
                             out["image"] = (try? Data(contentsOf: fresh.shot.url))?.base64EncodedString() ?? ""
                         }
@@ -480,6 +495,7 @@ final class ToolHost {
             let settleNs: UInt64 = (!dryRun && ActionRunner.isContinuity(ctx.pid)) ? 320_000_000 : 180_000_000
             try? await Task.sleep(nanoseconds: settleNs)
             let targetWin = ctx.windowID.flatMap { Windows.find($0) }
+            let lookStart = Date()
             if let (_, fresh) = try? await capture(targetWin) {
                 flushLogs(afterShot: fresh.shot.url.path)
                 var text = notes.joined(separator: "\n") + "\n"
@@ -492,7 +508,7 @@ final class ToolHost {
                 } else {
                     text += "Fresh screenshot and updated elements included — no need to call hands_look next.\n"
                 }
-                var out: [String: Any] = ["text": text, "image_path": fresh.shot.url.path]
+                var out: [String: Any] = ["text": text, "image_path": fresh.shot.url.path, "steps_ms": stepMs, "look_ms": ms(lookStart)]
                 if includeImage {
                     out["image"] = (try? Data(contentsOf: fresh.shot.url))?.base64EncodedString() ?? ""
                 }
