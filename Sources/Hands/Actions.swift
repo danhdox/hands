@@ -43,6 +43,13 @@ enum ActionRunner {
         NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.ScreenContinuity"
     }
 
+    /// Open and Save panels ignore events sent to the app. FilePanel does most steps without them; the rest
+    /// go through the real pointer and keyboard, like iPhone Mirroring.
+    static func isFilePanel(_ ctx: ActionContext) -> Bool { FilePanel.find(ctx) != nil }
+
+    /// True when events must go through the HID tap instead of postToPid.
+    static func needsHID(_ ctx: ActionContext) -> Bool { isContinuity(ctx.pid) || isFilePanel(ctx) }
+
     /// Ensures Hands.app holds Accessibility permission before posting HID events.
     /// Never clicks through or scripts System Settings — stops and tells the user which app needs trust.
     static func ensureContinuityTrust() throws {
@@ -82,14 +89,24 @@ enum ActionRunner {
     }
 
     /// Activates an app reliably from a background `.accessory` process on macOS 14+
-    /// without blocking the main thread.
-    private static func bringToFront(_ app: NSRunningApplication) {
+    /// without blocking the main thread, with an AppleScript fallback when cooperative
+    /// activation is ignored (e.g. iPhone Mirroring while another app is frontmost).
+    private static func bringToFront(_ app: NSRunningApplication, forceViaAppleScript: Bool = false) {
         if let url = app.bundleURL {
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             NSWorkspace.shared.openApplication(at: url, configuration: cfg, completionHandler: nil)
         }
         app.activate(options: .activateAllWindows)
+        if forceViaAppleScript, let bundleID = app.bundleIdentifier {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            proc.arguments = ["-e", "tell application id \"\(bundleID)\" to activate"]
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            try? proc.run()
+            proc.waitUntilExit()
+        }
     }
 
     /// Runs HID-tap events for iPhone Mirroring, raising it above covering windows, verifying frontmost
@@ -156,9 +173,16 @@ enum ActionRunner {
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier == ctx.pid { break }
                 usleep(30_000)
             }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != ctx.pid {
+                bringToFront(app, forceViaAppleScript: true)
+                for _ in 0..<15 {
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier == ctx.pid { break }
+                    usleep(30_000)
+                }
+            }
             if requireFrontmost && NSWorkspace.shared.frontmostApplication?.processIdentifier != ctx.pid {
                 let frontName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
-                throw HandsError.message("Aborted: iPhone Mirroring did not become frontmost (frontmost is \"\(frontName)\"), so keystrokes/paste were not sent.")
+                throw HandsError.message("Aborted: the target app did not become frontmost (frontmost is \"\(frontName)\"), so keystrokes/paste were not sent.")
             }
             usleep(120_000)
         }
@@ -204,8 +228,9 @@ enum ActionRunner {
         var dragEnd = dragTarget(of: action, in: ctx)
         let name = item.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
 
-        // Mirroring needs the real pointer, so never take it while the user is at their Mac.
-        if !dryRun, action.type != "wait", isContinuity(ctx.pid) { try await UserInput.waitUntilAway() }
+        if !dryRun, let done = try await FilePanel.perform(action, item: item, at: point, name: name, ctx: ctx) { return done }
+        // Mirroring and file panels need the real pointer, so never take it while the user is at their Mac.
+        if !dryRun, action.type != "wait", needsHID(ctx) { try await UserInput.waitUntilAway() }
         if isContinuity(ctx.pid), action.type != "wait" {
             try ensureContinuityTrust()
             let fresh = try await freshContinuityWindow(ctx: ctx)
@@ -303,7 +328,7 @@ enum ActionRunner {
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
             let combo = action.keys ?? ""
-            if isContinuity(effectiveCtx.pid) {
+            if needsHID(effectiveCtx) {
                 try pressKeys(combo, pid: effectiveCtx.pid, ctx: effectiveCtx)
                 return "pressed \(combo)"
             }
@@ -587,6 +612,25 @@ enum ActionRunner {
         if isContinuity(ctx.pid) {
             return try await typeTextContinuity(text, at: point, confirmed: confirmed, ctx: ctx)
         }
+        if isFilePanel(ctx) {
+            if let point { try postClick(at: point, count: 1, right: false, ctx: ctx); usleep(150_000) }
+            try withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: ctx) { hid in
+                let utf16 = Array(text.utf16)
+                var index = 0
+                while index < utf16.count {
+                    if index > 0, UserInput.idle < UserInput.needed { throw HandsError.message("Stopped typing part-way because the user came back to their Mac. Look again before going on.") }
+                    let chunk = Array(utf16[index..<min(index + 16, utf16.count)])
+                    for keyDown in [true, false] {
+                        let e = CGEvent(keyboardEventSource: hid, virtualKey: 0, keyDown: keyDown)
+                        chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+                        e?.post(tap: .cghidEventTap)
+                    }
+                    usleep(15_000)
+                    index += 16
+                }
+            }
+            return "typed \"\(text.prefix(60))\" (file panel)"
+        }
         if element == nil, let point { try postClick(at: point, count: 1, right: false, ctx: ctx); usleep(150_000) }
         var target = element
         if target == nil {
@@ -714,7 +758,7 @@ enum ActionRunner {
             }
         }
         guard let keyCode else { throw HandsError.message("I don't know the key \(combo).") }
-        if isContinuity(pid) {
+        if isContinuity(pid) || (ctx.map(isFilePanel) ?? false) {
             let effectiveCtx = ctx ?? ActionContext(pid: pid, windowID: Windows.front(of: pid)?.id, shot: Shot(url: URL(fileURLWithPath: "/dev/null"), pixelSize: .zero, bounds: .zero), items: [])
             try withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: effectiveCtx) { hid in
                 if flags.contains(.maskCommand) {
@@ -767,7 +811,7 @@ enum ActionRunner {
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
         let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
         let button: CGMouseButton = right ? .right : .left
-        if isContinuity(ctx.pid) {
+        if needsHID(ctx) {
             try withContinuityHID(at: point, needsFocus: true, requireFrontmost: true, moveDelayMicros: 150_000, ctx: ctx) { hid in
                 for clickNumber in 1...max(1, count) {
                     for type in [down, up] {
@@ -884,7 +928,7 @@ enum ActionRunner {
         // For a mouse click, hover first and let any hover highlight settle, so it isn't mistaken for the
         // click working. (An element pressed directly needs no hover.) One capture then serves both the
         // safety check and the before/after watch.
-        let hid = isContinuity(ctx.pid)
+        let hid = needsHID(ctx)
         let t0 = Date()
         var base: (CGImage, CGRect)?
         if !hid {
@@ -895,7 +939,7 @@ enum ActionRunner {
             throw HandsError.message("BLOCKED: refused to click \"\(blocked)\" without explicit confirmation.")
         }
         // Fast path for iPhone Mirroring: iOS has no hover state or AX elements, so skip the ~2s hover/Watch/AX fallback loop.
-        if isContinuity(ctx.pid), let point {
+        if needsHID(ctx), let point {
             try postClick(at: point, count: 1, right: false, ctx: ctx)
             return "clicked \(name)"
         }

@@ -125,10 +125,16 @@ enum PenShape {
         let y = r.maxY + 5
         let a = CGPoint(x: r.minX - 3, y: y + 1.5), b = CGPoint(x: r.maxX + 4, y: y - 1.5)
         let ctrl = CGPoint(x: r.midX, y: y + 3.5)
-        return (0...40).map { i in
-            let t = CGFloat(i) / 40, k = 1 - t
-            return CGPoint(x: k * k * a.x + 2 * k * t * ctrl.x + t * t * b.x, y: k * k * a.y + 2 * k * t * ctrl.y + t * t * b.y)
-        }
+        return (0...40).map { curve(a, ctrl, b, at: CGFloat($0) / 40) }
+    }
+
+    /// A point on a quadratic curve. In small steps, so older Swift compilers can type-check it.
+    private static func curve(_ a: CGPoint, _ c: CGPoint, _ b: CGPoint, at t: CGFloat) -> CGPoint {
+        let k: CGFloat = 1 - t
+        let wa: CGFloat = k * k, wc: CGFloat = 2 * k * t, wb: CGFloat = t * t
+        let x: CGFloat = wa * a.x + wc * c.x + wb * b.x
+        let y: CGFloat = wa * a.y + wc * c.y + wb * b.y
+        return CGPoint(x: x, y: y)
     }
 
     static func arrow(from a: CGPoint, to b: CGPoint) -> (shaft: [CGPoint], head: [CGPoint]) {
@@ -138,10 +144,7 @@ enum PenShape {
         let gap: CGFloat = 8
         let end = CGPoint(x: b.x - dx / len * gap, y: b.y - dy / len * gap)
         let ctrl = CGPoint(x: (a.x + end.x) / 2 - dy * 0.14, y: (a.y + end.y) / 2 + dx * 0.14)
-        let shaft = (0...48).map { i -> CGPoint in
-            let t = CGFloat(i) / 48, k = 1 - t
-            return CGPoint(x: k * k * a.x + 2 * k * t * ctrl.x + t * t * end.x, y: k * k * a.y + 2 * k * t * ctrl.y + t * t * end.y)
-        }
+        let shaft = (0...48).map { curve(a, ctrl, end, at: CGFloat($0) / 48) }
         let ang = atan2(end.y - ctrl.y, end.x - ctrl.x)
         let h: CGFloat = 15
         let head = [CGPoint(x: end.x - h * cos(ang - 0.5), y: end.y - h * sin(ang - 0.5)), end,

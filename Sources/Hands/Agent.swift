@@ -227,7 +227,10 @@ final class Agent: ObservableObject, Identifiable {
         let a = Set(names(old)), b = Set(names(new))
         let came = names(new).filter { !a.contains($0) }.prefix(12), went = names(old).filter { !b.contains($0) }.prefix(12)
         if came.isEmpty && went.isEmpty { return "Since your last look no named element appeared or went away." }
-        return "Since your last look" + (came.isEmpty ? "" : ", new: " + came.joined(separator: ", ")) + (went.isEmpty ? "" : (came.isEmpty ? ", " : "; ") + "gone: " + went.joined(separator: ", ")) + "."
+        var parts: [String] = []
+        if !came.isEmpty { parts.append("new: " + came.joined(separator: ", ")) }
+        if !went.isEmpty { parts.append("gone: " + went.joined(separator: ", ")) }
+        return "Since your last look, " + parts.joined(separator: "; ") + "."
     }
 
     private func loop(_ firstPrompt: String, usingHead: Bool = false) async {
