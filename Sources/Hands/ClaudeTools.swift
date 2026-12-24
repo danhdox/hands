@@ -130,7 +130,8 @@ private final class ResultBox: @unchecked Sendable { var value: [String: Any] = 
 /// Carries out Claude's tool calls: look at a window, act in it, draw, talk to the user.
 @MainActor
 final class ToolHost {
-    private struct Look { let shot: Shot; let items: [AXItem]; let pid: pid_t }
+    private struct Look { let shot: Shot; let items: [AXItem]; let pid: pid_t; var incomplete = false }
+    private static let incompleteNote = "The app was slow to answer, so some elements may be missing from this list. If the one you need isn't here, look again.\n"
     private var looks: [CGWindowID: Look] = [:]
     /// One pointer per calling agent (each MCP connection), badged and coloured for that agent.
     private struct Seat {
@@ -291,7 +292,7 @@ final class ToolHost {
             let t1 = Date()
             let items = AXSnapshot.collect(pid: w.pid, within: shot.bounds, window: w.frame, windowID: w.id, limit: 200)
             NSLog("Hands capture %u: shot %.0f ms, %d elements %.0f ms", w.id, t1.timeIntervalSince(t0) * 1000, items.count, Date().timeIntervalSince(t1) * 1000)
-            let look = Look(shot: shot, items: items, pid: w.pid)
+            let look = Look(shot: shot, items: items, pid: w.pid, incomplete: AXSnapshot.lastWasIncomplete)
             looks[w.id] = look
             return (w.id, look)
         }
@@ -320,6 +321,7 @@ final class ToolHost {
     /// already has (every unchanged line is word for word the one it was sent), else the whole list.
     private func elementsAfter(_ fresh: Look, window id: CGWindowID) -> String {
         let key = "\(current)|\(id)", lines = Self.lines(fresh)
+        if fresh.incomplete { sentLines[key] = nil; return "Updated elements:\n" + lines.joined(separator: "\n") + "\n" + Self.incompleteNote }
         defer { sentLines[key] = lines; if sentLines.count > 64 { sentLines = [key: lines] } }
         guard let old = sentLines[key], old.count == lines.count, lines.count > 12 else {
             return "Updated elements:\n" + lines.joined(separator: "\n") + "\n"
@@ -419,6 +421,7 @@ final class ToolHost {
             sentLines["\(current)|\(id)"] = lines
             t += lines.joined(separator: "\n") + "\n"
         }
+        if look.incomplete { t += Self.incompleteNote }
         if let f = AXSnapshot.focusedElement(pid: look.pid) {
             let role = AXSnapshot.string(f, kAXRoleAttribute as String) ?? "?"
             let name = AXSnapshot.string(f, kAXDescriptionAttribute as String) ?? AXSnapshot.string(f, kAXTitleAttribute as String) ?? ""

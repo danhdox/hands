@@ -87,12 +87,14 @@ enum AXSnapshot {
         var items: [AXItem] = []
         var seenFrames = Set<String>()
         var visited = 0
+        var incomplete = false
         let deadline = Date().addingTimeInterval(1.5)
 
         while !queue.isEmpty, visited < 12000, items.count < limit, Date() < deadline {
             let (el, depth) = queue.removeFirst()
             visited += 1
             let node = Node(el)
+            if node.unanswered { incomplete = true }
             var role = node.role
             if role == "AXWebArea" { sawWeb = true }
             // Web text editors (contenteditable) often show up as plain groups; an editable one is a text area.
@@ -116,6 +118,7 @@ enum AXSnapshot {
             }
         }
         lastSawWebPage = sawWeb
+        lastWasIncomplete = incomplete || (!queue.isEmpty && items.count < limit && visited < 12000)
         // A browser that was just asked for its page takes a moment more to build it
         // (Chrome takes about two seconds), so look again for a few seconds.
         if waitForWeb > 0, firstLook, !sawWeb, isChromium(pid) {
@@ -130,6 +133,7 @@ enum AXSnapshot {
     /// request slowly, so this is most of what a look costs.
     private struct Node {
         var role = ""
+        var unanswered = false      // the app didn't answer in time, so this element and what's under it are missing
         var frame: CGRect?
         var title = ""
         var value: String?
@@ -140,8 +144,15 @@ enum AXSnapshot {
 
         init(_ el: AXUIElement) {
             var raw: CFArray?
-            guard AXUIElementCopyMultipleAttributeValues(el, Node.names, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
-                  let v = raw as? [Any], v.count == 8 else {
+            var result = AXUIElementCopyMultipleAttributeValues(el, Node.names, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
+            // A busy app can miss the short time it is given to answer: ask once more, and if it still
+            // hasn't answered leave this element out, rather than wait again for each attribute in turn.
+            if result == .cannotComplete {
+                raw = nil
+                result = AXUIElementCopyMultipleAttributeValues(el, Node.names, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
+                if result == .cannotComplete { unanswered = true; return }
+            }
+            guard result == .success, let v = raw as? [Any], v.count == 8 else {
                 // An app that can't answer in one go is asked the long way.
                 role = AXSnapshot.attribute(el, kAXRoleAttribute) ?? ""
                 frame = AXSnapshot.frame(el)
@@ -172,6 +183,8 @@ enum AXSnapshot {
     private static var exposed = Set<pid_t>()
     /// Whether the last `collect` found a web page in the window.
     static var lastSawWebPage = false
+    /// Whether the last `collect` had to leave elements out because the app didn't answer in time.
+    static var lastWasIncomplete = false
     @discardableResult
     static func exposeWebContent(_ app: AXUIElement) -> Bool {
         var pid: pid_t = 0
