@@ -92,16 +92,17 @@ enum AXSnapshot {
         while !queue.isEmpty, visited < 12000, items.count < limit, Date() < deadline {
             let (el, depth) = queue.removeFirst()
             visited += 1
-            var role: String = attribute(el, kAXRoleAttribute) ?? ""
+            let node = Node(el)
+            var role = node.role
             if role == "AXWebArea" { sawWeb = true }
             // Web text editors (contenteditable) often show up as plain groups; an editable one is a text area.
             if role == "AXGroup", let ancestor: AXUIElement = attribute(el, "AXEditableAncestor"), CFEqual(ancestor, el) {
                 role = "AXTextArea"
             }
-            if roles.contains(role), let f = frame(el), f.width > 3, f.height > 3, f.intersects(bounds) {
-                var label = title(of: el, role: role)
+            if roles.contains(role), let f = node.frame, f.width > 3, f.height > 3, f.intersects(bounds) {
+                var label = node.title
                 // A named read-out ("Edit field" in Calculator) is only useful with what it reads.
-                if role == "AXStaticText", let v = string(el, kAXValueAttribute as String), !v.isEmpty, !label.isEmpty, !v.hasPrefix(label), !label.contains(v) {
+                if role == "AXStaticText", let v = node.value, !v.isEmpty, !label.isEmpty, !v.hasPrefix(label), !label.contains(v) {
                     label += ": " + v.prefix(80)
                 }
                 let key = "\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))"
@@ -110,7 +111,7 @@ enum AXSnapshot {
                     items.append(AXItem(id: items.count, role: String(role.dropFirst(2)), title: label, frame: f, element: el))
                 }
             }
-            if depth < 64, let kids: [AXUIElement] = attribute(el, kAXChildrenAttribute) {
+            if depth < 64, let kids = node.children {
                 queue.append(contentsOf: kids.map { ($0, depth + 1) })
             }
         }
@@ -122,6 +123,48 @@ enum AXSnapshot {
             return collect(pid: pid, within: bounds, window: window, windowID: windowID, limit: limit, waitForWeb: waitForWeb - 1)
         }
         return items
+    }
+
+    /// Everything a walk needs from one element, read in a single round trip to the app instead of
+    /// seven or more. A window has hundreds of elements, and an app in the background answers each
+    /// request slowly, so this is most of what a look costs.
+    private struct Node {
+        var role = ""
+        var frame: CGRect?
+        var title = ""
+        var value: String?
+        var children: [AXUIElement]?
+
+        private static let names = [kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXTitleAttribute,
+                                    kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute, kAXChildrenAttribute] as CFArray
+
+        init(_ el: AXUIElement) {
+            var raw: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(el, Node.names, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+                  let v = raw as? [Any], v.count == 8 else {
+                // An app that can't answer in one go is asked the long way.
+                role = AXSnapshot.attribute(el, kAXRoleAttribute) ?? ""
+                frame = AXSnapshot.frame(el)
+                title = AXSnapshot.title(of: el, role: role)
+                value = AXSnapshot.string(el, kAXValueAttribute as String)
+                children = AXSnapshot.attribute(el, kAXChildrenAttribute)
+                return
+            }
+            role = v[0] as? String ?? ""
+            if CFGetTypeID(v[1] as CFTypeRef) == AXValueGetTypeID(), CFGetTypeID(v[2] as CFTypeRef) == AXValueGetTypeID() {
+                var p = CGPoint.zero, s = CGSize.zero
+                if AXValueGetValue(v[1] as! AXValue, .cgPoint, &p), AXValueGetValue(v[2] as! AXValue, .cgSize, &s) {
+                    frame = CGRect(origin: p, size: s)
+                }
+            }
+            value = v[6] as? String
+            for i in 3...6 {
+                guard let s = v[i] as? String else { continue }
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+                if !t.isEmpty { title = String(t.prefix(60)); break }
+            }
+            children = v[7] as? [AXUIElement]
+        }
     }
 
     /// Chrome and Electron apps only build their page's accessibility tree when asked;

@@ -327,7 +327,7 @@ enum ActionRunner {
             try await replaceText(action.text ?? "", in: item.element, ctx: effectiveCtx)
             return "set \(name) to \"\((action.text ?? "").prefix(60))\""
         case "key":
-            let combo = action.keys ?? ""
+            let combo = KeyNames.canonical(action.keys ?? "")
             if needsHID(effectiveCtx) {
                 try pressKeys(combo, pid: effectiveCtx.pid, ctx: effectiveCtx)
                 return "pressed \(combo)"
@@ -1317,6 +1317,7 @@ enum ActionRunner {
             "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
             "home": 115, "end": 119, "pageup": 116, "pagedown": 121, "forwarddelete": 117,
             "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+            "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
             "-": 27, "=": 24, "[": 33, "]": 30, ";": 41, "'": 39, ",": 43, ".": 47, "/": 44, "\\": 42, "`": 50,
         ]
         let letters: [(String, CGKeyCode)] = [

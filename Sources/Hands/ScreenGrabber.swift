@@ -156,23 +156,44 @@ enum ScreenGrabber {
             return Shot(url: try save(image), pixelSize: CGSize(width: image.width, height: image.height),
                         bounds: bounds, windowOnly: true)
         }
+        let (image, bounds) = try await oneOff(window: id, maxLongEdge: maxLongEdge)
+        return Shot(url: try save(image), pixelSize: CGSize(width: image.width, height: image.height),
+                    bounds: bounds, windowOnly: true)
+    }
+
+    /// ScreenCaptureKit takes 100-250 ms to list the windows it can capture, longer than the capture
+    /// itself, and a covered window (the usual case for background work) is captured several times per
+    /// click. So the filter for a window is kept: it follows the window as it moves and resizes, and is
+    /// looked up again if a capture with it fails.
+    private static let filterLock = NSLock()
+    private static var filters: [CGWindowID: SCContentFilter] = [:]
+
+    /// One capture of a window by itself, with its bounds now (global points).
+    private static func oneOff(window id: CGWindowID, maxLongEdge: CGFloat) async throws -> (CGImage, CGRect) {
+        if let filter = filterLock.withLock({ filters[id] }) {
+            if let frame = LiveFeed.bounds(of: id)?.frame, frame.width >= 1, frame.height >= 1,
+               let image = try? await grab(filter, size: frame.size, maxLongEdge: maxLongEdge, cursor: false, attempts: 1) {
+                return (image, frame)
+            }
+            filterLock.withLock { filters[id] = nil }
+        }
         let content = try await content(onScreenOnly: false)
         guard let w = content.windows.first(where: { $0.windowID == id }) else {
             throw HandsError.message("That window has closed.")
         }
         let filter = SCContentFilter(desktopIndependentWindow: w)
         let image = try await grab(filter, size: w.frame.size, maxLongEdge: maxLongEdge, cursor: false)
-        return Shot(url: try save(image), pixelSize: CGSize(width: image.width, height: image.height),
-                    bounds: w.frame, windowOnly: true)
+        filterLock.withLock {
+            if filters.count >= 24 { filters.removeAll() }
+            filters[id] = filter
+        }
+        return (image, w.frame)
     }
 
     /// A window's image in memory (not saved), with its bounds, for before/after comparisons.
     static func image(window id: CGWindowID) async throws -> (CGImage, CGRect) {
         if let live = await LiveFeed.frame(window: id) { return live }
-        let content = try await content(onScreenOnly: false)
-        guard let w = content.windows.first(where: { $0.windowID == id }) else { throw HandsError.message("That window has closed.") }
-        let img = try await grab(SCContentFilter(desktopIndependentWindow: w), size: w.frame.size, maxLongEdge: 1200, cursor: false)
-        return (img, w.frame)
+        return try await oneOff(window: id, maxLongEdge: 1200)
     }
 
     /// How much of a region (global points) changed between two captures of the same window, 0...1:
@@ -204,7 +225,7 @@ enum ScreenGrabber {
         return Double(changed) / Double(n * n)
     }
 
-    private static func grab(_ filter: SCContentFilter, size: CGSize, maxLongEdge: CGFloat, cursor: Bool) async throws -> CGImage {
+    private static func grab(_ filter: SCContentFilter, size: CGSize, maxLongEdge: CGFloat, cursor: Bool, attempts: Int = 3) async throws -> CGImage {
         let scale = min(maxLongEdge / max(size.width, size.height), 2)
         let config = SCStreamConfiguration()
         config.width = max(1, Int((size.width * scale).rounded()))
@@ -213,12 +234,12 @@ enum ScreenGrabber {
         config.scalesToFit = true
         config.ignoreShadowsSingleWindow = true
         var lastError: Error?
-        for attempt in 0..<3 {
+        for attempt in 0..<attempts {
             do {
                 return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             } catch {
                 lastError = error
-                if attempt < 2 { try? await Task.sleep(nanoseconds: UInt64(180_000_000 * (attempt + 1))) }
+                if attempt < attempts - 1 { try? await Task.sleep(nanoseconds: UInt64(180_000_000 * (attempt + 1))) }
             }
         }
         throw lastError ?? HandsError.message("Screen capture failed.")
