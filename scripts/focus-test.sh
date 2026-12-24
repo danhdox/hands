@@ -57,7 +57,7 @@ until [ "$("$DIR/idle")" -ge 120 ]; do [ $SECONDS -lt $END ] || { echo "SKIP: th
 FRONT="$(lsappinfo info -only bundleid "$(lsappinfo front)" 2>/dev/null | sed -n 's/.*="\(.*\)"/\1/p')"
 open -g "$DIR/user.app"; open -g "$DIR/target.app"; sleep 1.5
 # STRESS=n repeats the riskiest moment (typing starts as the other window comes in front) n times instead.
-# KEEP=dir keeps what each window received, and Hands' trace of the faked keys, for a failed run.
+# KEEP=dir keeps what each window received, and Hands' trace of the faked keys.
 export HANDS_TEST_TRACE="$DIR/trace"
 # The test stops itself after 45 seconds, or at once when the real user touches the Mac; it is killed here at 60 whatever happens.
 "$HANDS" -pointerIdleSeconds 1 ${STRESS:+--focus-stress "$STRESS"} --focus-test hands.focustest.user hands.focustest.target 2>"$DIR/log" & HP=$!
@@ -80,6 +80,6 @@ print("PASS" if not leak else "FAIL", f"the other window has {len(target)} lette
 sys.exit(user != want or bool(leak))
 PY
 [ $OK = 0 ] || { echo "  first keys the user's window saw: $(cut -c1-60 "$DIR/user.app.txt.keys")"; }
-if [ $OK != 0 ] && [ -n "${KEEP:-}" ]; then mkdir -p "$KEEP"; cp "$DIR"/trace "$DIR"/log "$DIR"/*.txt "$DIR"/*.keys "$KEEP"/ 2>/dev/null || true; fi
+if [ -n "${KEEP:-}" ]; then mkdir -p "$KEEP"; cp "$DIR"/trace "$DIR"/log "$DIR"/*.txt "$DIR"/*.keys "$KEEP"/ 2>/dev/null || true; fi
 grep "Hands:" "$DIR/log" | sed 's/.*Hands: /  /' || true
 exit $OK
