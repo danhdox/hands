@@ -85,6 +85,14 @@ if let dir = argValue("--marks") {
         exit(passed ? 0 : 1)
     }
     NSApplication.shared.run()
+} else if let times = argValue("--focus-stress").flatMap({ Int($0) }), args.count >= 2 {
+    let (user, target) = (args[args.count - 2], args[args.count - 1])
+    NSApplication.shared.setActivationPolicy(.accessory)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        let passed = MainActor.assumeIsolated { FocusTest.stress(user: user, target: target, times: times) }
+        exit(passed ? 0 : 1)
+    }
+    NSApplication.shared.run()
 } else if let user = argValue("--focus-test"), let target = args.last {
     NSApplication.shared.setActivationPolicy(.accessory)
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

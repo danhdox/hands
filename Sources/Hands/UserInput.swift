@@ -16,7 +16,8 @@ enum UserInput {
     nonisolated(unsafe) private static var tap: CFMachPort?
 
     /// Starts listening (never blocking or changing events) on its own thread, so it sees the user even
-    /// while the main thread is in the middle of a swipe.
+    /// while the main thread is in the middle of a swipe. The gates exist, switched off, and are being served
+    /// by the time this returns: a hold that follows at once must find them, or the first keys get past it.
     static func start() {
         lock.lock(); defer { lock.unlock() }
         guard tap == nil else { return }
@@ -33,17 +34,19 @@ enum UserInput {
         // Until the tap has seen something, trust the system's own idle clock.
         last = CFAbsoluteTimeGetCurrent() - systemIdle()
         watching = true
+        // Two gates: while macOS switches apps, a key can slip past the first and arrive late in the new app.
+        gates = [CGEventTapLocation.cghidEventTap, .cgSessionEventTap].compactMap(makeGate)
+        let ports = [port] + gates
+        let ready = DispatchSemaphore(value: 0)
         let t = Thread {
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
+            for p in ports { CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, p, 0), .commonModes) }
             CGEvent.tapEnable(tap: port, enable: true)
-            // Two gates: while macOS switches apps, a key can slip past the first and arrive late in the new app.
-            for place in [CGEventTapLocation.cghidEventTap, .cgSessionEventTap] {
-                if let gate = makeGate(place) { CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, gate, 0), .commonModes) }
-            }
+            ready.signal()
             CFRunLoopRun()
         }
         t.name = "Hands user input"
         t.start()
+        _ = ready.wait(timeout: .now() + 1)
     }
 
     private static func touched() { lock.lock(); last = CFAbsoluteTimeGetCurrent(); lock.unlock() }
@@ -67,16 +70,16 @@ enum UserInput {
     nonisolated(unsafe) private static var holdBegan: CFAbsoluteTime = 0
     nonisolated(unsafe) private static var held: [CGEvent] = []   // in memory only, never logged
 
-    /// A tap that can keep events back. It is switched on only for the length of a burst.
+    /// A tap that can keep events back. It is switched on only for the length of a burst. Called with the lock held.
     private static func makeGate(_ place: CGEventTapLocation) -> CFMachPort? {
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
-        let port = CGEvent.tapCreate(tap: place, place: .tailAppendEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, _ in
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { UserInput.rearmGate(); return nil }
-            return UserInput.keepBack(type, e) ? nil : Unmanaged.passUnretained(e)
-        }, userInfo: nil)
+        let port = CGEvent.tapCreate(tap: place, place: .tailAppendEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, info in
+            let gate = Int(bitPattern: info)
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { UserInput.trace("gate\(gate) notice \(type.rawValue)"); UserInput.rearmGate(); return nil }
+            return UserInput.keepBack(type, e, gate) ? nil : Unmanaged.passUnretained(e)
+        }, userInfo: UnsafeMutableRawPointer(bitPattern: Int(place.rawValue) + 1))
         if let port { CGEvent.tapEnable(tap: port, enable: false) }
-        if let port { lock.lock(); gates.append(port); lock.unlock() }
         return port
     }
 
@@ -84,13 +87,14 @@ enum UserInput {
         lock.lock(); defer { lock.unlock() }
         // Switching a gate off leaves a "disabled" notice that turns up at the next hold. Restarting a gate that is
         // already running drops the key passing through it, so only restart one that is really off.
-        if holding { for g in gates where !CGEvent.tapIsEnabled(tap: g) { CGEvent.tapEnable(tap: g, enable: true) } }
+        if holding { for g in gates where !CGEvent.tapIsEnabled(tap: g) { trace("gate re-enabled"); CGEvent.tapEnable(tap: g, enable: true) } }
     }
 
-    private static func keepBack(_ type: CGEventType, _ e: CGEvent) -> Bool {
+    private static func keepBack(_ type: CGEventType, _ e: CGEvent, _ gate: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
         // Never keep the keyboard for long, whatever has gone wrong.
-        guard holding, CFAbsoluteTimeGetCurrent() - holdBegan < 6, isUser(e) else { return false }
+        guard holding, CFAbsoluteTimeGetCurrent() - holdBegan < 6, isUser(e) else { traceKey(gate == 1 ? "gate-hid pass" : "gate-session pass", e); return false }
+        traceKey(gate == 1 ? "gate-hid held" : "gate-session held", e)
         // A click is dropped: the pointer was moved, so it isn't where the user meant to click.
         if [.keyDown, .keyUp, .flagsChanged].contains(type), let copy = e.copy() { held.append(copy) }
         return true
@@ -99,23 +103,52 @@ enum UserInput {
     static var heldCount: Int { lock.lock(); defer { lock.unlock() }; return held.count }
 
     /// For the gate test: which held events are key-downs, and a way to let them go without sending them.
-    static var heldTypes: [Bool] { lock.lock(); defer { lock.unlock() }; return held.map { $0.type == .keyDown } }
+    /// Only the test's own marked keys are counted and dropped. Anything the real user typed meanwhile is passed on.
+    private static func isTest(_ e: CGEvent) -> Bool { testMark != 0 && e.getIntegerValueField(.eventSourceUserData) == testMark }
+    static var heldTypes: [Bool] { lock.lock(); defer { lock.unlock() }; return held.filter(isTest).map { $0.type == .keyDown } }
     static func dropHeld() {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        let theirs = held.filter { !isTest($0) }.sorted { $0.timestamp < $1.timestamp }
         held = []; holding = false
         gates.forEach { CGEvent.tapEnable(tap: $0, enable: false) }
+        lock.unlock()
+        for e in theirs { e.post(tap: .cgSessionEventTap) }
     }
 
     static func hold() {
         start()
         lock.lock(); defer { lock.unlock() }
         holding = true; holdBegan = CFAbsoluteTimeGetCurrent()
+        trace("hold")
         gates.forEach { CGEvent.tapEnable(tap: $0, enable: true) }
+        trace("hold on")
+    }
+
+    // MARK: Trace for the focus test: only its own marked typing and Hands' own steps, never the user's keys
+
+    private static let traceLock = NSLock()
+    nonisolated(unsafe) private static var traced: [(at: CFAbsoluteTime, what: String, key: UniChar, down: Bool, id: UInt64)] = []
+    static func trace(_ what: @autoclosure () -> String, key: UniChar = 0, down: Bool = false, id: UInt64 = 0) {
+        guard testMark != 0 else { return }
+        let t = CFAbsoluteTimeGetCurrent(), w = what()
+        traceLock.lock(); traced.append((t, w, key, down, id)); traceLock.unlock()
+    }
+    static func traceKey(_ what: String, _ e: CGEvent) {
+        guard testMark != 0, e.getIntegerValueField(.eventSourceUserData) == testMark else { return }
+        var n = 0; var c: UniChar = 0
+        e.keyboardGetUnicodeString(maxStringLength: 1, actualStringLength: &n, unicodeString: &c)
+        trace(what, key: n > 0 && c > 32 ? c : 0x2423, down: e.type == .keyDown, id: e.timestamp / 1000 % 100_000_000)
+    }
+    static var testTrace: String {
+        traceLock.lock(); defer { traceLock.unlock() }
+        guard let zero = traced.first?.at else { return "" }
+        return traced.map { String(format: "%9.1f ", ($0.at - zero) * 1000) + $0.what + ($0.key == 0 ? "" : " " + String(utf16CodeUnits: [$0.key], count: 1) + ($0.down ? "↓" : "↑") + " #\($0.id)") }.joined(separator: "\n") + "\n"
     }
 
     /// Letters of the focus test's faked typing that macOS delivered at all, in the order Hands first saw them.
     nonisolated(unsafe) private static var saw = ""
     private static func testSaw(_ e: CGEvent) {
+        traceKey("hid-head", e)
         guard testMark != 0, e.type == .keyDown, e.getIntegerValueField(.eventSourceUserData) == testMark else { return }
         let c = describe(e).dropLast()
         lock.lock(); saw += c; lock.unlock()
@@ -139,7 +172,7 @@ enum UserInput {
             var focused: pid_t = 0
             if AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &app) == .success, let app {
                 AXUIElementGetPid(app as! AXUIElement, &focused)
-                if focused == pid { usleep(80_000); return true }
+                if focused == pid { trace("keyboard is with \(pid)"); usleep(80_000); return true }
             }
             usleep(25_000)
         }
@@ -155,13 +188,16 @@ enum UserInput {
             held = []
             if batch.isEmpty {
                 holding = false
+                trace("release end")
                 gates.forEach { CGEvent.tapEnable(tap: $0, enable: false) }
+                trace("gates off")
                 lock.unlock()
                 break
             }
             lock.unlock()
             if testMark != 0 { NSLog("Hands: test keys %@", batch.prefix(8).map(describe).joined(separator: " ")) }
             for e in batch {
+                traceKey("pass on", e)
                 e.setIntegerValueField(.eventSourceUserData, value: 0)
                 if let pid { e.postToPid(pid) } else { e.post(tap: .cgSessionEventTap) }
                 usleep(2_000)
