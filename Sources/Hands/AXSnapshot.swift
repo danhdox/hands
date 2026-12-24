@@ -68,12 +68,19 @@ enum AXSnapshot {
     static func collect(pid: pid_t, within bounds: CGRect, window: CGRect? = nil, windowID: CGWindowID? = nil, limit: Int = 160, waitForWeb: Int = 3) -> [AXItem] {
         guard trusted else { return [] }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.25)
+        // On a Mac that is far behind, an app needs longer to answer; stopping at the usual time loses half the window.
+        let lag = ActionRunner.lag
+        let deadline = Date().addingTimeInterval(1.5 * lag)
+        AXUIElementSetMessagingTimeout(app, Float(0.25 * lag))
         let firstLook = exposeWebContent(app) || waitForWeb < 3
         var sawWeb = false
 
         var queue: [(AXUIElement, Int)] = []
-        let windows: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
+        var windows: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
+        while windows.isEmpty, windowID != nil, lag > 1, Date() < deadline {
+            usleep(100_000)
+            windows = attribute(app, kAXWindowsAttribute) ?? []
+        }
         if let windowID, let w = axWindow(pid: pid, windowID: windowID) {
             queue.append((w, 0))
         } else if let window, let match = windows.first(where: { frame($0).map { close($0, window) } ?? false }) {
@@ -88,13 +95,20 @@ enum AXSnapshot {
         var seenFrames = Set<String>()
         var visited = 0
         var incomplete = false
-        let deadline = Date().addingTimeInterval(1.5)
+        var asked: [AXUIElement: Int] = [:]
+        // No window to read isn't the same as an empty one.
+        let foundNothing = queue.isEmpty
 
         while !queue.isEmpty, visited < 12000, items.count < limit, Date() < deadline {
             let (el, depth) = queue.removeFirst()
             visited += 1
             let node = Node(el)
-            if node.unanswered { incomplete = true }
+            if node.unanswered {
+                // Ask again after the rest, a few times, before leaving it out.
+                asked[el, default: 0] += 1
+                if asked[el]! < 4 { queue.append((el, depth)) } else { incomplete = true }
+                continue
+            }
             var role = node.role
             if role == "AXWebArea" { sawWeb = true }
             // Web text editors (contenteditable) often show up as plain groups; an editable one is a text area.
@@ -118,7 +132,7 @@ enum AXSnapshot {
             }
         }
         lastSawWebPage = sawWeb
-        lastWasIncomplete = incomplete || (!queue.isEmpty && items.count < limit && visited < 12000)
+        lastWasIncomplete = incomplete || (foundNothing && windowID != nil) || (!queue.isEmpty && items.count < limit && visited < 12000)
         // A browser that was just asked for its page takes a moment more to build it
         // (Chrome takes about two seconds), so look again for a few seconds.
         if waitForWeb > 0, firstLook, !sawWeb, isChromium(pid) {

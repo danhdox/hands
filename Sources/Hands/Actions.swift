@@ -371,11 +371,25 @@ enum ActionRunner {
     static func press(_ item: AXItem) -> Bool { press(item.element, role: item.role) }
 
     static func press(_ el: AXUIElement, role: String) -> Bool {
-        if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success { return true }
+        lastPressUnanswered = false
+        let result = AXUIElementPerformAction(el, kAXPressAction as CFString)
+        if result == .success { return true }
+        // A slow app can carry out the press without answering in time. Trying another way would press it twice.
+        if result == .cannotComplete { lastPressUnanswered = true; return true }
         if ["Row", "OutlineRow", "Cell", "Tab"].contains(role),
            AXUIElementSetAttributeValue(el, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success { return true }
         if AXUIElementPerformAction(el, kAXPickAction as CFString) == .success { return true }
         return AXUIElementPerformAction(el, kAXConfirmAction as CFString) == .success
+    }
+
+    /// Whether the app hadn't answered the last `press` when Hands stopped waiting for it.
+    private static var lastPressUnanswered = false
+
+    /// How far behind the Mac is: 1 when it keeps up, more when far more work is waiting than it has cores for.
+    nonisolated static var lag: Double {
+        var load = 0.0
+        guard getloadavg(&load, 1) == 1 else { return 1 }
+        return min(6, max(1, load / Double(2 * ProcessInfo.processInfo.activeProcessorCount)))
     }
 
     struct MenuHit {
@@ -952,7 +966,12 @@ enum ActionRunner {
             // Most apps react within a frame or two, so look often and return as soon as the window changes.
             // A slow reaction (a page loading, a sheet opening) still gets the full wait before clicking
             // again, so a button that did work is never pressed twice.
-            if try await watch.changes(near: point, within: 0.9) { return "clicked \(name)" }
+            // On a Mac that is far behind, or in an app that didn't answer, no change yet doesn't mean the press
+            // failed: wait longer, and leave clicking again to the agent, which gets a fresh look.
+            let unanswered = lastPressUnanswered, lag = lag
+            if try await watch.changes(near: point, within: 0.9 * lag) { return "clicked \(name)" }
+            if unanswered { throw HandsError.message(unansweredNote) }
+            if lag > 1 { return "clicked \(name) (\(slowNote))" }
         }
         guard let point else { return "clicked \(name) (nothing on screen changed)" }
         if item != nil {
@@ -970,7 +989,10 @@ enum ActionRunner {
         var pressed: [AXUIElement] = []
         if let seen, ["Button", "Link", "MenuItem", "Tab"].contains(seen.role), press(seen.element, role: seen.role) {
             pressed.append(seen.element)
-            if try await watch.changes(near: point, within: 0.6) { return "clicked \(name)" }
+            let unanswered = lastPressUnanswered, lag = lag
+            if try await watch.changes(near: point, within: 0.6 * lag) { return "clicked \(name)" }
+            if unanswered { throw HandsError.message(unansweredNote) }
+            if lag > 1 { return "clicked \(name) (\(slowNote))" }
         }
         try postClick(at: point, count: 1, right: false, ctx: ctx)
         if try await watch.changes(near: point, within: 0.35) { return "clicked \(name)" }
@@ -991,6 +1013,10 @@ enum ActionRunner {
         }
         return "clicked \(name) (nothing on screen changed)"
     }
+
+    /// Stops the batch: the steps after a click that may not have happened would go wrong.
+    private static let unansweredNote = "The app didn't answer in time, so this click may or may not have gone through. Check the window before clicking it again."
+    private static let slowNote = "the app took the click but nothing on screen has changed yet; the Mac or the app is slow, so look before clicking it again"
 
     /// The element the app itself reports under `p`, climbing to the nearest one that can be pressed.
     /// Only if it belongs to the agent's window.

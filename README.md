@@ -86,7 +86,7 @@ New Claude Code sessions then have these tools:
 |---|---|
 | `hands_windows` | Lists windows on every desktop |
 | `hands_look` | Takes a screenshot of one window (even covered or on another desktop) or the display, with its clickable elements. Given an app that isn't running, it opens it in the background first |
-| `hands_act` | Clicks, drags, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background. A step names its target by element id, by the control's label (`{"type":"click","label":"Equals"}`, no look needed) or by x,y. The reply lists the elements that changed |
+| `hands_act` | Clicks, drags, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background. A step names its target by element id, by the control's label (`{"type":"click","label":"Equals"}`, no look needed) or by x,y. The reply lists the elements again, or in a big window only those that changed |
 | `hands_open_app` | Opens an app without bringing it in front, and returns its front window as `hands_look` does |
 | `hands_draw` | Draws on screen to show you something |
 | `hands_phone` | Works an iPhone directly: opens apps, taps, scrolls to and sets controls by name, reads switches back, saves and replays flows |
@@ -155,7 +155,7 @@ hands phone '[{"type":"open","app":"com.apple.Preferences"},{"type":"tap","label
 - **Typing and key presses only go to an app's active window.** If the agent's window isn't the active one, Hands refuses rather than risk typing into another window.
 - **Some menu commands only work with the app in front.** Hands turns shortcuts into their menu items, and does close, minimise, zoom and full screen with the window's own controls. A command the app greys out in the background (Save, for example) is reported as not done, never claimed.
 - **Drag** is sent to the app in the background, but many apps (Safari, for one) only accept drags from the real mouse. Sliders are set through accessibility instead. **Hover** isn't supported.
-- **Clicks and scrolls are checked.** Hands hovers and clicks like a mouse, scrolls with wheel clicks, then with the scroll bar, then trackpad-style, and compares the window before and after. It says so when nothing changed.
+- **Clicks and scrolls are checked.** Hands hovers and clicks like a mouse, scrolls with wheel clicks, then with the scroll bar, then trackpad-style, and compares the window before and after. It says so when nothing changed. On a Mac that is far behind it waits longer, and if an app doesn't answer a click it stops there, so nothing is clicked twice.
 - **Steps take a second or two with Claude, a few seconds with Codex, longer with others** (see Choose the assistant). Claude Code, Codex and Antigravity stay running for the whole task rather than starting again for every step; Gemini still starts a fresh run per step. While you're still talking, Hands starts the assistant and plans the first step from the words so far, so the first action comes sooner after you let go (turn off with `defaults write com.andrewdo.hands planWhileTalking -bool false`).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.

@@ -323,16 +323,12 @@ final class ToolHost {
         let key = "\(current)|\(id)", lines = Self.lines(fresh)
         if fresh.incomplete { sentLines[key] = nil; return "Updated elements:\n" + lines.joined(separator: "\n") + "\n" + Self.incompleteNote }
         defer { sentLines[key] = lines; if sentLines.count > 64 { sentLines = [key: lines] } }
-        guard let old = sentLines[key], old.count == lines.count, lines.count > 12 else {
+        // A small window is always listed whole: it costs little, and a result that happens to equal the last one still shows.
+        guard let old = sentLines[key], old.count == lines.count, lines.count > 60 else {
             return "Updated elements:\n" + lines.joined(separator: "\n") + "\n"
         }
         let changed = zip(old, lines).filter { $0 != $1 }.map { $1 }
-        // Nothing changed: say so, and give a short list again anyway, so the agent can read a result
-        // off it (a read-out that happens to show the same value) without searching back.
-        if changed.isEmpty {
-            return lines.count > 60 ? "Elements are unchanged (same ids as before).\n"
-                : "Elements (unchanged since your last look):\n" + lines.joined(separator: "\n") + "\n"
-        }
+        if changed.isEmpty { return "Elements are unchanged (same ids as before).\n" }
         guard changed.count * 2 < lines.count else { return "Updated elements:\n" + lines.joined(separator: "\n") + "\n" }
         return "Elements that changed (the other \(lines.count - changed.count) are as before, same ids):\n" + changed.joined(separator: "\n") + "\n"
     }
