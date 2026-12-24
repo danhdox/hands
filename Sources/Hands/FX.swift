@@ -31,7 +31,7 @@ final class ActionFX {
         v.wantsLayer = true
         w.contentView = v
         w.setFrame(screen.frame, display: false)
-        w.orderFrontRegardless()
+        if !Config.noOverlay { w.orderFrontRegardless() }
         hosts[id] = (w, v, bounds)
         return (v.layer!, bounds)
     }

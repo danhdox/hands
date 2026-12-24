@@ -259,6 +259,10 @@ enum Config {
         executablePath(named: "claude", overrideKey: "claudePath", extraCandidates: ["\(NSHomeDirectory())/.claude/local/claude"]) ?? "claude"
     }
 
+    /// `HANDS_NO_OVERLAY=1` keeps every pointer, caption, mark and glow off screen (for benchmarks and tests
+    /// that run while someone is using the Mac). Only the drawing is skipped: timing and actions are the same.
+    static let noOverlay = ProcessInfo.processInfo.environment["HANDS_NO_OVERLAY"] == "1"
+
     /// Working directory for headless assistant runs; screenshots live under it.
     static var supportDir: URL {
         // A test server (`Hands --serve`) and its clients keep their socket and files apart from the real app's.

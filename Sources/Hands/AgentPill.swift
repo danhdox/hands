@@ -71,7 +71,7 @@ final class AgentPill {
                 panel.setFrame(frame, display: true)
             }
         }
-        panel.orderFrontRegardless()
+        if !Config.noOverlay { panel.orderFrontRegardless() }
         // The glow wears the colour of the newest agent that is working.
         let color = (agents.last(where: { $0.phase == .working || $0.phase == .thinking }) ?? agents.last)?.color ?? .controlAccentColor
         if glows.count != NSScreen.screens.count {
@@ -207,7 +207,7 @@ private final class EdgeGlow {
         window.setFrame(screen.frame, display: false)
         if !window.isVisible {
             window.alphaValue = 0
-            window.orderFrontRegardless()
+            if !Config.noOverlay { window.orderFrontRegardless() }
             NSAnimationContext.runAnimationGroup { $0.duration = 0.4; window.animator().alphaValue = 1 }
             let breathe = CABasicAnimation(keyPath: "opacity")
             breathe.fromValue = 1

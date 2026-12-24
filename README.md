@@ -85,9 +85,9 @@ New Claude Code sessions then have these tools:
 | Tool | What it does |
 |---|---|
 | `hands_windows` | Lists windows on every desktop |
-| `hands_look` | Takes a screenshot of one window (even covered or on another desktop) or the display, with its clickable elements |
-| `hands_act` | Clicks, drags, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background |
-| `hands_open_app` | Opens an app without bringing it in front |
+| `hands_look` | Takes a screenshot of one window (even covered or on another desktop) or the display, with its clickable elements. Given an app that isn't running, it opens it in the background first |
+| `hands_act` | Clicks, drags, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background. A step names its target by element id, by the control's label (`{"type":"click","label":"Equals"}`, no look needed) or by x,y. The reply lists the elements that changed |
+| `hands_open_app` | Opens an app without bringing it in front, and returns its front window as `hands_look` does |
 | `hands_draw` | Draws on screen to show you something |
 | `hands_phone` | Works an iPhone directly: opens apps, taps, scrolls to and sets controls by name, reads switches back, saves and replays flows |
 | `hands_say` | Shows a message in the bubble, or in a card beside an element or point you give it, optionally spoken |
@@ -99,6 +99,8 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 - **It never takes over your screen.** Your pointer and keyboard focus stay yours, and Hands won't bring a window forward to type into it. iPhone Mirroring is the exception, and only in a pause.
 
 `Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
+
+An agent's time goes mostly on its own turns, so the tools are built to need few of them: a task in an app whose controls the agent can name takes one `hands_act` call (open the app, press the controls by label, read the result from the reply), and anything else takes a `hands_look` and one `hands_act`. Key names are taken as agents write them (`page_down`, `PageDown`, `ArrowLeft`, `ctrl+c`, `⌘S`).
 
 ## Use an iPhone
 
@@ -160,7 +162,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
 
 ## Check it yourself
 
-`Hands --self-test` checks the iPhone Mirroring swipe and that Hands notices you coming back. `scripts/focus-test.sh` types into one scratch window while Hands brings another in front, and checks that every letter reaches the right one; it takes the keyboard for about 20 seconds, once the Mac has been idle for a minute. `python3 bench/run.py --phone "Your Simulator"` times 10 small Mac tasks and 3 iPhone tasks and checks each result. `scripts/phone-test.sh <booted simulator UDID>` checks `hands_phone` itself: flows, refusals, and a runner that is killed and comes back.
+`Hands --self-test` checks the iPhone Mirroring swipe and that Hands notices you coming back. `scripts/focus-test.sh` types into one scratch window while Hands brings another in front, and checks that every letter reaches the right one; it takes the keyboard for about 20 seconds, once the Mac has been idle for a minute. `python3 bench/run.py --phone "Your Simulator"` times 10 small Mac tasks and 3 iPhone tasks and checks each result. `scripts/phone-test.sh <booted simulator UDID>` checks `hands_phone` itself: flows, refusals, and a runner that is killed and comes back. To test a build of your own beside the installed app, run `HANDS_SUPPORT_DIR=/some/folder Hands --serve` and give its clients the same `HANDS_SUPPORT_DIR`; add `HANDS_NO_OVERLAY=1` to keep its pointer, captions and marks off the screen while someone is using the Mac. With `--json`, each reply carries Hands' own time in `ms` and its processor time in `cpu_ms`, and for `act` the time per step (`steps_ms`: showing it, doing it) and for the look after (`look_ms`).
 
 ## Contributing
 

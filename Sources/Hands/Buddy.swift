@@ -45,8 +45,8 @@ final class Buddy {
             layoutBubble()
             pointerPanel.alphaValue = 0
             bubblePanel.alphaValue = 0
-            pointerPanel.orderFrontRegardless()
-            bubblePanel.orderFrontRegardless()
+            if !Config.noOverlay { pointerPanel.orderFrontRegardless() }
+            if !Config.noOverlay { bubblePanel.orderFrontRegardless() }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.22
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)

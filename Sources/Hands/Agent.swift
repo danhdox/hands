@@ -895,7 +895,7 @@ final class AgentCursor {
         goal = p
         place()
         panel.alphaValue = 0
-        panel.orderFrontRegardless()
+        if !Config.noOverlay { panel.orderFrontRegardless() }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 1 }
         startTimer()
     }
