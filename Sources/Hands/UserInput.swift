@@ -145,7 +145,17 @@ enum UserInput {
     static var testTrace: String {
         traceLock.lock(); defer { traceLock.unlock() }
         guard let zero = traced.first?.at else { return "" }
-        return traced.map { String(format: "%9.1f ", ($0.at - zero) * 1000) + $0.what + ($0.key == 0 ? "" : " " + String(utf16CodeUnits: [$0.key], count: 1) + ($0.down ? "↓" : "↑") + " #\($0.id)") }.joined(separator: "\n") + "\n"
+        var text = ""
+        for e in traced {
+            text += String(format: "%9.1f ", (e.at - zero) * 1000) + e.what
+            if e.key != 0 {
+                text += " " + String(utf16CodeUnits: [e.key], count: 1)
+                text += e.down ? "↓" : "↑"
+                text += " #\(e.id)"
+            }
+            text += "\n"
+        }
+        return text
     }
 
     /// Letters of the focus test's faked typing that macOS delivered at all, in the order Hands first saw them.

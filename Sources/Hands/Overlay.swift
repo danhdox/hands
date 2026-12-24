@@ -161,7 +161,12 @@ enum PenShape {
                 let d = hypot(p.x - l.x, p.y - l.y)
                 if d < spacing { return }
                 let n = Int(d / spacing)
-                for i in 1..<max(n, 1) { out.append(CGPoint(x: l.x + (p.x - l.x) * CGFloat(i) / CGFloat(n), y: l.y + (p.y - l.y) * CGFloat(i) / CGFloat(n))) }
+                for i in 1..<max(n, 1) {
+                    let f: CGFloat = CGFloat(i) / CGFloat(n)
+                    let x: CGFloat = l.x + (p.x - l.x) * f
+                    let y: CGFloat = l.y + (p.y - l.y) * f
+                    out.append(CGPoint(x: x, y: y))
+                }
             }
             out.append(p); last = p
         }
@@ -172,14 +177,18 @@ enum PenShape {
             case .addLineToPoint: cur = e.points[0]; add(cur)
             case .addQuadCurveToPoint:
                 let c = e.points[0], p = e.points[1]
-                for i in 1...12 { let t = CGFloat(i) / 12, k = 1 - t
-                    add(CGPoint(x: k * k * cur.x + 2 * k * t * c.x + t * t * p.x, y: k * k * cur.y + 2 * k * t * c.y + t * t * p.y)) }
+                for i in 1...12 { add(curve(cur, c, p, at: CGFloat(i) / 12)) }
                 cur = p
             case .addCurveToPoint:
                 let c1 = e.points[0], c2 = e.points[1], p = e.points[2]
-                for i in 1...12 { let t = CGFloat(i) / 12, k = 1 - t
-                    add(CGPoint(x: k*k*k*cur.x + 3*k*k*t*c1.x + 3*k*t*t*c2.x + t*t*t*p.x,
-                                y: k*k*k*cur.y + 3*k*k*t*c1.y + 3*k*t*t*c2.y + t*t*t*p.y)) }
+                for i in 1...12 {
+                    // A cubic curve is two quadratic ones blended.
+                    let t: CGFloat = CGFloat(i) / 12
+                    let a = curve(cur, c1, c2, at: t), b = curve(c1, c2, p, at: t)
+                    let x: CGFloat = a.x + (b.x - a.x) * t
+                    let y: CGFloat = a.y + (b.y - a.y) * t
+                    add(CGPoint(x: x, y: y))
+                }
                 cur = p
             case .closeSubpath: add(startPt); cur = startPt
             @unknown default: break
