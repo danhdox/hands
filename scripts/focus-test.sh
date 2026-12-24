@@ -1,12 +1,21 @@
 #!/bin/bash
 # Checks that what the user types while Hands borrows the front app reaches their own app (Hands --focus-test).
 # Opens two scratch windows and takes keyboard focus for about 20 seconds, so it first waits (up to
-# WAIT seconds, default 600) until the Mac has been left alone for a minute.
+# WAIT seconds, default 600) until the Mac has been left alone for two minutes.
 set -euo pipefail
 HANDS="${1:-$HOME/Applications/Hands.app/Contents/MacOS/Hands}"
 DIR="$(mktemp -d)"
-cleanup() { pkill -f "$DIR/" || true; rm -rf "$DIR"; }
-trap cleanup EXIT
+FRONT=""; HP=""; WD=""
+# On any exit or signal: stop the test and its two windows, and put the app that was in front back there.
+cleanup() {
+  trap - EXIT INT TERM HUP
+  [ -z "$WD" ] || kill "$WD" 2>/dev/null || true
+  [ -z "$HP" ] || kill -9 "$HP" 2>/dev/null || true
+  pkill -f "$DIR/" || true
+  [ -z "$FRONT" ] || open -b "$FRONT" 2>/dev/null || true
+  rm -rf "$DIR"
+}
+trap cleanup EXIT; trap 'exit 130' INT TERM HUP
 cat > "$DIR/w.swift" <<'SWIFT'
 import AppKit
 final class D: NSObject, NSApplicationDelegate, NSTextViewDelegate {
@@ -44,20 +53,33 @@ if [ -n "${HOLD_ONLY:-}" ]; then   # the holding part alone: doesn't take focus,
   exit $OK
 fi
 END=$((SECONDS + ${WAIT:-600}))
-until [ "$("$DIR/idle")" -ge 60 ]; do [ $SECONDS -lt $END ] || { echo "SKIP: the Mac is in use; nothing was tested."; exit 3; }; sleep 2; done
+until [ "$("$DIR/idle")" -ge 120 ]; do [ $SECONDS -lt $END ] || { echo "SKIP: the Mac is in use; nothing was tested."; exit 3; }; sleep 2; done
+FRONT="$(lsappinfo info -only bundleid "$(lsappinfo front)" 2>/dev/null | sed -n 's/.*="\(.*\)"/\1/p')"
 open -g "$DIR/user.app"; open -g "$DIR/target.app"; sleep 1.5
-OK=0; "$HANDS" -pointerIdleSeconds 1 --focus-test hands.focustest.user hands.focustest.target 2>"$DIR/log" || OK=1
+# STRESS=n repeats the riskiest moment (typing starts as the other window comes in front) n times instead.
+# KEEP=dir keeps what each window received, and Hands' trace of the faked keys.
+export HANDS_TEST_TRACE="$DIR/trace"
+# The test stops itself after 45 seconds, or at once when the real user touches the Mac; it is killed here at 60 whatever happens.
+"$HANDS" -pointerIdleSeconds 1 ${STRESS:+--focus-stress "$STRESS"} --focus-test hands.focustest.user hands.focustest.target 2>"$DIR/log" & HP=$!
+( sleep 60; kill -9 $HP 2>/dev/null ) & WD=$!
+OK=0; RC=0; wait $HP || RC=$?
+kill $WD 2>/dev/null || true; WD=""; HP=""
+[ $RC != 3 ] || { FRONT=""; echo "SKIP: the user came back, so the test stopped; nothing was tested."; exit 3; }   # it has already put their app back
+[ $RC = 0 ] || OK=1
+[ $RC -lt 128 ] || echo "FAIL the test was killed (it ran past 60 seconds, or was stopped from outside)"
 sleep 0.5
-python3 - "$DIR/user.app.txt" "$DIR/target.app.txt" <<'PY' || OK=1
+python3 - "$DIR/user.app.txt" "$DIR/target.app.txt" "${STRESS:-0}" <<'PY' || OK=1
 import sys
-user, target = (open(p).read() for p in sys.argv[1:])
+user, target = (open(p).read() for p in sys.argv[1:3])
 az = "abcdefghijklmnopqrstuvwyz"
 want = "".join(az[(i + r) % 25] for r in (0, 1) for i in range(200))
-print("PASS" if user == want else "FAIL", f"the user's window has {len(user)} of 400 letters, {'in order' if user == want else 'NOT as typed: ' + user}")
+if int(sys.argv[3]): want = "".join(az[(i + r) % 25] for r in range(int(sys.argv[3])) for i in range(16))
+print("PASS" if user == want else "FAIL", f"the user's window has {len(user)} of {len(want)} letters, {'in order' if user == want else 'NOT as typed: ' + user}")
 leak = target.replace("X", "")
 print("PASS" if not leak else "FAIL", f"the other window has {len(target)} letters from Hands and {len(leak)} of the user's")
 sys.exit(user != want or bool(leak))
 PY
 [ $OK = 0 ] || { echo "  first keys the user's window saw: $(cut -c1-60 "$DIR/user.app.txt.keys")"; }
+if [ -n "${KEEP:-}" ]; then mkdir -p "$KEEP"; cp "$DIR"/trace "$DIR"/log "$DIR"/*.txt "$DIR"/*.keys "$KEEP"/ 2>/dev/null || true; fi
 grep "Hands:" "$DIR/log" | sed 's/.*Hands: /  /' || true
 exit $OK

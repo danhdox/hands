@@ -144,6 +144,7 @@ enum ActionRunner {
             }
             if activated, let prevApp, prevApp.processIdentifier != ctx.pid {
                 usleep(15_000)
+                UserInput.trace("bring user's app back")
                 bringToFront(prevApp)
                 UserInput.waitForFocus(prevApp.processIdentifier)
             }
@@ -158,6 +159,7 @@ enum ActionRunner {
                 AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
             }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != ctx.pid {
+                UserInput.trace("bring target to front")
                 bringToFront(app)
                 activated = true
             }
