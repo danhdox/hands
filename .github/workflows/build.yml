@@ -4,13 +4,25 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-26
+    # Two images: the newest Xcode 26, and the oldest macOS with one (GitHub is often short of macos-26 machines).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            xcode: /Applications/Xcode.app
+          - os: macos-15
+            xcode: /Applications/Xcode_26.3.app
+    runs-on: ${{ matrix.os }}
+    env:
+      DEVELOPER_DIR: ${{ matrix.xcode }}/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
