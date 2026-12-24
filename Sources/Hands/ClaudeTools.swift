@@ -604,14 +604,20 @@ final class ToolHost {
     /// Runs steps on the iPhone itself and returns what is on its screen afterwards.
     private func phone(_ args: [String: Any]) async throws -> [String: Any] {
         let session = current, device = args["device"] as? String
-        if args["disconnect"] as? Bool == true { await PhoneLink.shared.stop(); return ["text": "Disconnected from the iPhone."] }
+        if args["disconnect"] as? Bool == true {
+            let gone = await PhoneLink.shared.stop(device)
+            return ["text": gone.isEmpty ? "No iPhone was connected." : "Disconnected from \(gone.joined(separator: ", "))."]
+        }
+        if let team = args["team"] as? String, !team.isEmpty { try await PhoneLink.shared.useTeam(team) }
+        // How long one call waits for the runner to start. Short for agents, whose tool calls time out; the shell waits it out.
+        let patience = (args["patience"] as? NSNumber)?.doubleValue ?? 45
         let vars = args["vars"] as? [String: Any] ?? [:]
         let recorded = args["actions"] as? [[String: Any]] ?? []
         var steps = try PhoneFlow.fill(recorded, vars: vars)
         if let name = args["flow"] as? String { steps = try PhoneFlow.load(name, vars: vars) + steps }
         if let name = args["save_flow"] as? String { _ = try PhoneFlow.url(name) }   // a bad name fails before anything is tapped
         let blocked = Array(ActionRunner.blockedExactLabels)
-        var notes: [String] = [], failed: String?
+        var notes: [String] = [], failed: String?, lost = false
         for (i, step) in steps.enumerated() {
             if seats[session]?.stopped == true { failed = ToolHost.stoppedMessage; break }
             seats[session]?.lastUsed = Date()
@@ -622,7 +628,14 @@ final class ToolHost {
             var s = step
             s["blocked"] = blocked
             let t = Date()
-            let res = try await PhoneLink.shared.send(s, device: device)
+            let res: [String: Any]
+            do { res = try await PhoneLink.shared.send(s, device: device, patience: patience) } catch {
+                // A phone that never started gives its reason alone. One lost part-way says how far the steps got.
+                guard i > 0 || error is PhoneLink.Lost else { throw error }
+                lost = true
+                failed = "Step \(i + 1) of \(steps.count) didn't finish: \(error.localizedDescription) \(i == 0 ? "No step" : i == 1 ? "Step 1" : "Steps 1 to \(i)") ran before it, and none after it."
+                break
+            }
             NSLog("Hands phone: %@ %.2fs %@", step["type"] as? String ?? "?", Date().timeIntervalSince(t), res["error"] == nil ? "ok" : "failed")
             if let e = res["error"] as? String { failed = "Step \(i + 1) of \(steps.count) failed: \(e) The steps after it were not run."; break }
             notes.append(res["text"] as? String ?? "done")
@@ -633,12 +646,13 @@ final class ToolHost {
         }
         if failed == ToolHost.stoppedMessage { return ["error": (notes + [failed!]).joined(separator: "\n")] }
         // A flow that passed its checks needs no screen back unless asked, which keeps replays quick.
-        let wantLook = args["look_after"] as? Bool ?? (failed != nil || args["flow"] == nil)
+        let wantLook = !lost && args["look_after"] as? Bool ?? (failed != nil || args["flow"] == nil)
         var out: [String: Any] = [:]
         if wantLook {
-            let look = try await PhoneLink.shared.send(["type": "look", "image": args["include_image"] as? Bool ?? (failed != nil)], device: device)
+            let look = try await PhoneLink.shared.send(["type": "look", "image": args["include_image"] as? Bool ?? (failed != nil)], device: device, patience: patience)
             if let e = look["error"] as? String { notes.append("Couldn't read the screen: \(e)") }
-            notes.append(Self.phoneText(look))
+            let screen = Self.phoneText(look)
+            if failed?.contains(screen) != true { notes.append(screen) }
             if let img = look["image"] as? String, let d = Data(base64Encoded: img), !d.isEmpty {
                 let u = Config.shotsDir.appendingPathComponent("phone-\(UUID().uuidString.prefix(8)).jpg")
                 try? d.write(to: u)
@@ -652,7 +666,7 @@ final class ToolHost {
 
     /// The phone's controls, one per line, without the repeats iOS reports for a button and its own text.
     static func phoneText(_ look: [String: Any]) -> String {
-        guard let nodes = look["nodes"] as? [[String: Any]] else { return "No app is open yet. Start with an open step." }
+        guard let nodes = look["nodes"] as? [[String: Any]] else { return look["note"] as? String ?? "No app is open yet. Start with an open step." }
         let screen = (look["screen"] as? [Double]) ?? [0, 0]
         var seen = Set<String>(), lines: [String] = []
         for n in nodes {
@@ -793,16 +807,17 @@ enum MCPBridge {
                                 "say": ["type": "string"], "seconds": ["type": "number"],
                                 "resume": ["type": "boolean", "description": "Only after the user stopped all agents (Esc twice) and then told you to continue."],
                              ]) { a, _ in a }]],
-            ["name": "hands_phone", "description": "iPhone use: operate any app on the user's paired iPhone (or a booted simulator) directly, in the background, without touching their Mac's pointer or focus. The iPhone must be unlocked, and the user can't use it at the same time, so ask before starting. Finds controls by their real label, scrolls to them, and reads switches back. Returns the controls on screen after the steps. Call with no actions to just look. Steps stop at the first failure. Save steps that work with save_flow, then replay them with flow and vars (\"{{name}}\" in any text), which needs no looking in between. Share, Post, Send, Delete and Buy are refused unless confirmed. iOS alerts belong to com.apple.springboard: open that to read one, and never approve permission prompts.",
+            ["name": "hands_phone", "description": "iPhone use: operate any app on the user's paired iPhone (or a booted simulator) directly, in the background, without touching their Mac's pointer or focus. The iPhone must be unlocked and stay awake, and the user can't use it at the same time, so ask before starting. The first call for an iPhone builds Hands' runner, signs it with the user's Apple team and installs it, which takes a few minutes and adds the iPhone and two app IDs to that team; the iPhone may ask for its passcode to allow UI automation. If a call says it is still getting ready, call again; if it says what the user must do, ask them. Finds controls by their real label, scrolls to them, and reads switches back. Returns the controls on screen after the steps. Call with no actions to just look. Steps stop at the first failure. Save steps that work with save_flow, then replay them with flow and vars (\"{{name}}\" in any text), which needs no looking in between. Share, Post, Send, Delete and Buy are refused unless confirmed. iOS alerts belong to com.apple.springboard: open that to read one, and never approve permission prompts.",
              "inputSchema": ["type": "object", "properties": [
                 "actions": ["type": "array", "items": phoneSchema],
                 "device": ["type": "string", "description": "Device name. Only needed when there is more than one."],
+                "team": ["type": "string", "description": "Apple team (name or ID) that signs the runner. Only when Hands asks which; it is remembered."],
                 "include_image": ["type": "boolean", "description": "Also return a screenshot (default: only when a step fails)."],
                 "look_after": ["type": "boolean"],
                 "flow": ["type": "string", "description": "Replay these saved steps, then any actions."],
                 "vars": ["type": "object", "description": "Values for {{name}} placeholders in the flow."],
                 "save_flow": ["type": "string", "description": "Save these actions under this name if they all succeed. Include expect steps, so a replay notices when something is different."],
-                "disconnect": ["type": "boolean", "description": "Give the phone back when you're done."],
+                "disconnect": ["type": "boolean", "description": "Give the phone back when you're done (the one named in device, or all)."],
                 "resume": ["type": "boolean", "description": "Only after the user stopped all agents (Esc twice) and then told you to continue."],
              ]]],
             ["name": "hands_say", "description": "Show a short message to the user, optionally spoken aloud. By default it appears in the Hands bubble by their mouse; give element (or x,y screenshot pixels) with window_id or app to place it in a card right beside that thing, on your own pointer.",
@@ -1174,8 +1189,8 @@ enum CLIBridge {
       hands open-app <name>
       hands draw [--window <id> | --app <name>] [--marks <json> | <json>] [--say <text>] [--seconds <n>]
       hands say  <text> [--speak]
-      hands phone [--device <name>] [--flow <name>] [--vars <json>] [--save-flow <name>] [--image] [<json>]
-      hands phone --disconnect
+      hands phone [--device <name>] [--team <name>] [--flow <name>] [--vars <json>] [--save-flow <name>] [--image] [<json>]
+      hands phone --disconnect [--device <name>]
       hands ping
 
     Global flags (optional):
@@ -1274,7 +1289,8 @@ enum CLIBridge {
                 guard let vars = decodeArrayOrSingle(v)?.first else { fail("Invalid --vars JSON. Expected an object.", asJSON: asJSON) }
                 toolArgs["vars"] = vars
             }
-            for (flag, key) in [("device", "device"), ("flow", "flow"), ("save-flow", "save_flow")] { if let v = parsed.values[flag] { toolArgs[key] = v } }
+            for (flag, key) in [("device", "device"), ("team", "team"), ("flow", "flow"), ("save-flow", "save_flow")] { if let v = parsed.values[flag] { toolArgs[key] = v } }
+            toolArgs["patience"] = 900   // a shell waits for the first build; an agent is told to call again
             if parsed.flags.contains("disconnect") { toolArgs["disconnect"] = true }
             if parsed.flags.contains("image") { toolArgs["include_image"] = true }
         case "draw":
