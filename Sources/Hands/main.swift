@@ -79,11 +79,19 @@ if let dir = argValue("--marks") {
     exit(MainActor.assumeIsolated { FocusTest.gate() } ? 0 : 1)
 } else if let user = argValue("--hold-test") {
     NSApplication.shared.setActivationPolicy(.accessory)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { exit(FocusTest.hold(user: user) ? 0 : 1) } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        // Swift 6.3 can't type a closure that only calls exit(), so exit outside it.
+        let passed = MainActor.assumeIsolated { FocusTest.hold(user: user) }
+        exit(passed ? 0 : 1)
+    }
     NSApplication.shared.run()
 } else if let user = argValue("--focus-test"), let target = args.last {
     NSApplication.shared.setActivationPolicy(.accessory)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { exit(FocusTest.run(user: user, target: target) ? 0 : 1) } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        // Swift 6.3 can't type a closure that only calls exit(), so exit outside it.
+        let passed = MainActor.assumeIsolated { FocusTest.run(user: user, target: target) }
+        exit(passed ? 0 : 1)
+    }
     NSApplication.shared.run()
 } else if args.contains("--serve") {
     guard ProcessInfo.processInfo.environment["HANDS_SUPPORT_DIR"]?.isEmpty == false else { print("Set HANDS_SUPPORT_DIR first."); exit(1) }
