@@ -27,7 +27,7 @@ enum UserInput {
             UserInput.testSaw(e)
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { UserInput.rearm() }
             // Hardware events come from the kernel (pid 0); posted ones carry the poster's pid.
-            else if UserInput.isUser(e), !UserInput.isStill(type, e) { UserInput.touched() }
+            else if UserInput.isUser(e), !UserInput.isStill(type, e) { UserInput.touched(real: e.getIntegerValueField(.eventSourceUnixProcessID) == 0) }
             return Unmanaged.passUnretained(e)
         }, userInfo: nil) else { return }
         tap = port
@@ -49,7 +49,10 @@ enum UserInput {
         _ = ready.wait(timeout: .now() + 1)
     }
 
-    private static func touched() { lock.lock(); last = CFAbsoluteTimeGetCurrent(); lock.unlock() }
+    private static func touched(real: Bool = true) { lock.lock(); last = CFAbsoluteTimeGetCurrent(); if real { lastReal = last }; lock.unlock() }
+    /// The focus test fakes a user; this is the real one, so the test can get out of their way.
+    nonisolated(unsafe) private static var lastReal: CFAbsoluteTime = 0
+    static func realUser(since t: CFAbsoluteTime) -> Bool { lock.lock(); defer { lock.unlock() }; return lastReal > t }
     private static func rearm() { if let tap { CGEvent.tapEnable(tap: tap, enable: true) } }
 
     /// `--focus-test` marks the typing it fakes, so it counts as the user's.

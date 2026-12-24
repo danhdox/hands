@@ -5,8 +5,17 @@
 set -euo pipefail
 HANDS="${1:-$HOME/Applications/Hands.app/Contents/MacOS/Hands}"
 DIR="$(mktemp -d)"
-cleanup() { pkill -f "$DIR/" || true; rm -rf "$DIR"; }
-trap cleanup EXIT
+FRONT=""; HP=""; WD=""
+# On any exit or signal: stop the test and its two windows, and put the app that was in front back there.
+cleanup() {
+  trap - EXIT INT TERM HUP
+  [ -z "$WD" ] || kill "$WD" 2>/dev/null || true
+  [ -z "$HP" ] || kill -9 "$HP" 2>/dev/null || true
+  pkill -f "$DIR/" || true
+  [ -z "$FRONT" ] || open -b "$FRONT" 2>/dev/null || true
+  rm -rf "$DIR"
+}
+trap cleanup EXIT; trap 'exit 130' INT TERM HUP
 cat > "$DIR/w.swift" <<'SWIFT'
 import AppKit
 final class D: NSObject, NSApplicationDelegate, NSTextViewDelegate {
@@ -45,11 +54,19 @@ if [ -n "${HOLD_ONLY:-}" ]; then   # the holding part alone: doesn't take focus,
 fi
 END=$((SECONDS + ${WAIT:-600}))
 until [ "$("$DIR/idle")" -ge 120 ]; do [ $SECONDS -lt $END ] || { echo "SKIP: the Mac is in use; nothing was tested."; exit 3; }; sleep 2; done
+FRONT="$(lsappinfo info -only bundleid "$(lsappinfo front)" 2>/dev/null | sed -n 's/.*="\(.*\)"/\1/p')"
 open -g "$DIR/user.app"; open -g "$DIR/target.app"; sleep 1.5
 # STRESS=n repeats the riskiest moment (typing starts as the other window comes in front) n times instead.
 # KEEP=dir keeps what each window received, and Hands' trace of the faked keys, for a failed run.
 export HANDS_TEST_TRACE="$DIR/trace"
-OK=0; "$HANDS" -pointerIdleSeconds 1 ${STRESS:+--focus-stress "$STRESS"} --focus-test hands.focustest.user hands.focustest.target 2>"$DIR/log" || OK=1
+# The test stops itself after 45 seconds, or at once when the real user touches the Mac; it is killed here at 60 whatever happens.
+"$HANDS" -pointerIdleSeconds 1 ${STRESS:+--focus-stress "$STRESS"} --focus-test hands.focustest.user hands.focustest.target 2>"$DIR/log" & HP=$!
+( sleep 60; kill -9 $HP 2>/dev/null ) & WD=$!
+OK=0; RC=0; wait $HP || RC=$?
+kill $WD 2>/dev/null || true; WD=""; HP=""
+[ $RC != 3 ] || { FRONT=""; echo "SKIP: the user came back, so the test stopped; nothing was tested."; exit 3; }   # it has already put their app back
+[ $RC = 0 ] || OK=1
+[ $RC -lt 128 ] || echo "FAIL the test was killed (it ran past 60 seconds, or was stopped from outside)"
 sleep 0.5
 python3 - "$DIR/user.app.txt" "$DIR/target.app.txt" "${STRESS:-0}" <<'PY' || OK=1
 import sys

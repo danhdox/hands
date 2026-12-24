@@ -13,17 +13,19 @@ enum FocusTest {
         func app(_ id: String) -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
         guard let u = app(user), let t = app(target) else { print("FAIL the two test windows aren't open"); return false }
         UserInput.testMark = mark
-        watchPassed()   // the first hold below is also the first thing asked of UserInput, as it can be in the app
+        watchPassed()
         let before = NSWorkspace.shared.frontmostApplication
         defer { before?.activate() }
+        guard everyWaitEnds(before) else { return false }
         for (round, midBurst) in [false, true].enumerated() {
             Thread.sleep(forTimeInterval: UserInput.needed + 0.3)
+            leaveIfUserIsBack(before)
             u.activate()
             for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != u.processIdentifier { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == u.processIdentifier else { print("FAIL couldn't bring the user's test window in front"); return false }
             guard UserInput.waitForFocus(u.processIdentifier) else { print("FAIL the user's test window never got the keyboard"); return false }
-            let typed = DispatchSemaphore(value: 0)
-            let type = { Thread.detachNewThread { typeAsUser(round); typed.signal() } }
+            let typed = DispatchSemaphore(value: 0), typing = Flag()
+            let type = { typing.set(); Thread.detachNewThread { typeAsUser(round); typed.signal() } }
             let ctx = ActionContext(pid: t.processIdentifier, windowID: Windows.front(of: t.processIdentifier)?.id,
                                     shot: Shot(url: URL(fileURLWithPath: "/dev/null"), pixelSize: .zero, bounds: .zero), items: [])
             var sent = 0, message = "wasn't stopped"
@@ -33,6 +35,7 @@ enum FocusTest {
                 try ActionRunner.withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: ctx) { hid in
                     let began = CFAbsoluteTimeGetCurrent()
                     for i in 0..<60 {
+                        if UserInput.realUser(since: testBegan) { return }
                         if i == 5, midBurst { type() }
                         if UserInput.cameBack(since: began) { message = "stopped part-way"; return }
                         key("X", hid, mark: 0); sent += 1
@@ -43,11 +46,15 @@ enum FocusTest {
             let held = Int(Date().timeIntervalSince(start) * 1000)
             // Later bursts must be refused while the user goes on typing.
             var refused = 0
-            for _ in 0..<4 {
+            for _ in 0..<4 where !UserInput.realUser(since: testBegan) {
                 do { try ActionRunner.withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: ctx) { _ in } } catch { refused += 1 }
                 usleep(100_000)
             }
-            typed.wait()
+            leaveIfUserIsBack(before)
+            // If the burst gave up before its body ran, round 2 never began typing: say so instead of waiting for it.
+            guard typing.isSet else { print("FAIL round \(round + 1): the other window never came in front (\(message)), so nothing was typed"); saveTrace(); return false }
+            guard typed.wait(timeout: .now() + 15) == .success else { print("FAIL round \(round + 1): the typing never finished"); saveTrace(); return false }
+            leaveIfUserIsBack(before)
             let pass = message != "wasn't stopped" && refused == 4 && sent < 60
             print("\(pass ? "PASS" : "FAIL") round \(round + 1), user types \(midBurst ? "during" : "just before") the burst: \(message), \(sent) of 60 sent, user's app back after \(held) ms, \(refused) of 4 later bursts refused")
             ok = ok && pass
@@ -57,8 +64,43 @@ enum FocusTest {
         return ok
     }
 
+    /// When the test began. Any touch by the real user after this ends it.
+    nonisolated(unsafe) private static var testBegan = CFAbsoluteTimeGetCurrent()
+
+    /// Nothing here may wait for ever: after 45 seconds the test gives the keyboard back and fails. The real user
+    /// coming back ends it sooner still (checked here four times a second, and between steps).
+    private static func everyWaitEnds(_ before: NSRunningApplication?) -> Bool {
+        setlinebuf(stdout)
+        _ = UserInput.idle; usleep(100_000)
+        guard UserInput.idle >= UserInput.needed else { print("SKIP the Mac is in use"); exit(3) }
+        testBegan = CFAbsoluteTimeGetCurrent()
+        let pid = before?.processIdentifier
+        Thread.detachNewThread {
+            while CFAbsoluteTimeGetCurrent() - testBegan < 45, !UserInput.realUser(since: testBegan) { usleep(250_000) }
+            let back = UserInput.realUser(since: testBegan)
+            UserInput.dropHeld()
+            if let pid { NSRunningApplication(processIdentifier: pid)?.activate() }
+            print(back ? "SKIP the user came back; the test stopped at once" : "FAIL the test was still running after 45 seconds")
+            saveTrace()
+            exit(back ? 3 : 1)
+        }
+        return true
+    }
+
+    private static func leaveIfUserIsBack(_ before: NSRunningApplication?) {
+        guard UserInput.realUser(since: testBegan) else { return }
+        UserInput.dropHeld(); before?.activate()
+        print("SKIP the user came back; the test stopped at once"); saveTrace(); exit(3)
+    }
+
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock(); private var on = false
+        func set() { lock.lock(); on = true; lock.unlock() }
+        var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
+    }
+
     /// Where each faked key went, step by step, written to the file named by HANDS_TEST_TRACE.
-    private static func saveTrace() {
+    nonisolated private static func saveTrace() {
         guard let path = ProcessInfo.processInfo.environment["HANDS_TEST_TRACE"], !path.isEmpty else { return }
         try? UserInput.testTrace.write(toFile: path, atomically: true, encoding: .utf8)
     }
@@ -79,12 +121,14 @@ enum FocusTest {
         func app(_ id: String) -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
         guard let u = app(user), let t = app(target) else { print("FAIL the two test windows aren't open"); return false }
         UserInput.testMark = mark
-        watchPassed()   // the first hold below is also the first thing asked of UserInput, as it can be in the app
+        watchPassed()
         let before = NSWorkspace.shared.frontmostApplication
         defer { before?.activate(); saveTrace() }
+        guard everyWaitEnds(before) else { return false }
         var stopped = 0
-        for round in 0..<times {
+        for round in 0..<min(times, 15) {
             Thread.sleep(forTimeInterval: UserInput.needed + 0.3)
+            leaveIfUserIsBack(before)
             u.activate()
             for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != u.processIdentifier { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == u.processIdentifier, UserInput.waitForFocus(u.processIdentifier) else { print("FAIL couldn't bring the user's test window in front"); return false }
@@ -98,19 +142,20 @@ enum FocusTest {
                 try ActionRunner.withContinuityHID(needsFocus: true, requireFrontmost: true, ctx: ctx) { hid in
                     let began = CFAbsoluteTimeGetCurrent()
                     for _ in 0..<60 {
-                        if UserInput.cameBack(since: began) { return }
+                        if UserInput.cameBack(since: began) || UserInput.realUser(since: testBegan) { return }
                         key("X", hid, mark: 0); sent += 1
                         usleep(15_000)
                     }
                 }
             } catch {}
-            typed.wait()
+            guard typed.wait(timeout: .now() + 5) == .success else { print("FAIL round \(round + 1): the typing never finished"); return false }
+            leaveIfUserIsBack(before)
             if sent < 60 { stopped += 1 }
         }
         Thread.sleep(forTimeInterval: 0.3)
-        print("\(stopped == times ? "PASS" : "FAIL") \(stopped) of \(times) bursts stopped for the user")
+        print("\(stopped == min(times, 15) ? "PASS" : "FAIL") \(stopped) of \(min(times, 15)) bursts stopped for the user")
         print("DELIVERED \(UserInput.testDelivered)")
-        return stopped == times
+        return stopped == min(times, 15)
     }
 
     /// The holding part alone, without bringing anything in front: letters typed as the user during a hold must
@@ -196,7 +241,7 @@ enum FocusTest {
             let t = CFAbsoluteTimeGetCurrent()
             UserInput.hold()
             let ms = (CFAbsoluteTimeGetCurrent() - t) * 1000
-            done.wait(); usleep(60_000)
+            _ = done.wait(timeout: .now() + 5); usleep(60_000)
             let held = UserInput.heldTypes
             UserInput.dropHeld()
             let (d, u) = seen.counts
@@ -231,7 +276,8 @@ enum FocusTest {
     nonisolated private static func typeAsUser(_ round: Int, count: Int = 200) {
         let letters = Array("abcdefghijklmnopqrstuvwyz")
         let source = CGEventSource(stateID: .hidSystemState)
-        for i in 0..<count { key(String(letters[(i + round) % letters.count]), source, mark: UserInput.testMark); usleep(30_000) }
+        // Stops the moment the real user is back, so no faked letter can land in what they are doing.
+        for i in 0..<count where !UserInput.realUser(since: testBegan) { key(String(letters[(i + round) % letters.count]), source, mark: UserInput.testMark); usleep(30_000) }
     }
 
     private static func clipboard() -> Bool {
