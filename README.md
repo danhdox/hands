@@ -104,7 +104,15 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 
 `hands_phone` (or `hands phone` in a shell) runs a small UI-test runner on the iPhone and talks to it over Xcode's developer connection. It sees each app's real controls, so it taps "Accessibility" rather than a guessed point, scrolls until a control is on screen, and reads a switch back after setting it. Your Mac's pointer, keyboard and front app aren't involved.
 
-You need Xcode signed in to an Apple ID, and an iPhone that is paired, in Developer Mode, unlocked, and not in use by you or iPhone Mirroring. A booted simulator works too. The first run builds and installs the runner with your own team.
+You need Xcode signed in to an Apple Account (a free one works), and an iPhone on iOS 17 or later that is paired, in Developer Mode, unlocked, and not in use by you or iPhone Mirroring. A cable or the same Wi-Fi both work. A booted simulator works too.
+
+The first run on an iPhone takes a few minutes. It builds the runner and signs it with your own Apple team, which adds the iPhone to that team's devices and makes two app IDs there (`app.hands.phone.<team>` and its runner), then installs two apps on the iPhone. The iPhone may ask for its passcode to allow UI automation, and with a free account you trust yourself once in Settings > General > VPN & Device Management. An agent that calls while this is going on is told what Hands is waiting for and to call again.
+
+- **Several Apple teams.** Hands uses the one it is signed with itself, or the only one with a development certificate on this Mac. Otherwise it asks; `hands phone --team "Team name"` settles it once.
+- **Several iPhones.** Name one with `--device`. Each has its own runner, so two agents can work two iPhones at once.
+- **Keep the iPhone awake.** If it locks, steps stop with a message saying so. A long Auto-Lock time helps.
+- **It lets go by itself.** After 10 quiet minutes, on `hands phone --disconnect`, or within 2 minutes of Hands quitting.
+- A free team's signing lasts 7 days, so Hands builds the runner again each week.
 
 ```bash
 hands phone '[{"type":"open","app":"com.apple.Preferences"},{"type":"tap","label":"Accessibility"},{"type":"tap","label":"Motion"},{"type":"set","label":"Reduce Motion","on":true}]'
@@ -152,7 +160,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for good first areas.
 
 ## Check it yourself
 
-`Hands --self-test` checks the iPhone Mirroring swipe and that Hands notices you coming back. `scripts/focus-test.sh` types into one scratch window while Hands brings another in front, and checks that every letter reaches the right one; it takes the keyboard for about 20 seconds, once the Mac has been idle for a minute. `python3 bench/run.py --phone "Your Simulator"` times 10 small Mac tasks and 3 iPhone tasks and checks each result.
+`Hands --self-test` checks the iPhone Mirroring swipe and that Hands notices you coming back. `scripts/focus-test.sh` types into one scratch window while Hands brings another in front, and checks that every letter reaches the right one; it takes the keyboard for about 20 seconds, once the Mac has been idle for a minute. `python3 bench/run.py --phone "Your Simulator"` times 10 small Mac tasks and 3 iPhone tasks and checks each result. `scripts/phone-test.sh <booted simulator UDID>` checks `hands_phone` itself: flows, refusals, and a runner that is killed and comes back.
 
 ## Contributing
 

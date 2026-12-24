@@ -12,6 +12,7 @@ final class HandsRunner: XCTestCase {
     private var issue: String?
     private var listener: NWListener?
     private var done = false
+    private var heard = Date()
 
     struct Fail: Error { let text: String }
 
@@ -31,7 +32,8 @@ final class HandsRunner: XCTestCase {
         l.newConnectionHandler = { [weak self] c in self?.accept(c) }
         l.start(queue: .main)
         listener = l
-        while !done { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.5)) }
+        // Hands pings every 25 seconds. If it goes quiet (it quit, or the Mac went to sleep), leave rather than hold the phone.
+        while !done, Date().timeIntervalSince(heard) < 120 { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.5)) }
         l.cancel()
     }
 
@@ -53,12 +55,40 @@ final class HandsRunner: XCTestCase {
     // MARK: Connection
 
     private func accept(_ c: NWConnection) {
-        // Only this Mac: loopback (simulator) or the private developer tunnel (fd00::/8). Never plain Wi-Fi.
-        guard case let .hostPort(host, _) = c.endpoint else { c.cancel(); return }
-        let h = "\(host)".lowercased()
-        guard h.hasPrefix("127.") || h.hasPrefix("::1") || h.hasPrefix("fd") else { c.cancel(); return }
+        guard case let .hostPort(host, _) = c.endpoint, Self.allowed(host) else { c.cancel(); return }
         c.start(queue: .main)
         read(c, Data())
+    }
+
+    /// Only this Mac: loopback (simulator) or the private developer tunnel (fd00::/8). Never plain Wi-Fi:
+    /// a home router can hand out fd addresses too, so one from a network the phone's Wi-Fi or mobile data is on is refused.
+    static func allowed(_ host: NWEndpoint.Host) -> Bool {
+        switch host {
+        case .ipv4(let a): return a.rawValue.first == 127
+        case .ipv6(let a):
+            if a.isLoopback { return true }
+            if let v4 = a.asIPv4 { return v4.rawValue.first == 127 }
+            let b = [UInt8](a.rawValue)
+            return b.count == 16 && b[0] == 0xfd && !publicNetworks().contains(Array(b[0..<8]))
+        default: return false
+        }
+    }
+
+    /// The first 64 bits of each IPv6 network on Wi-Fi (en0), mobile data and peer-to-peer Wi-Fi.
+    private static func publicNetworks() -> Set<[UInt8]> {
+        var out = Set<[UInt8]>(), list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return out }
+        defer { freeifaddrs(list) }
+        var p = list
+        while let i = p {
+            defer { p = i.pointee.ifa_next }
+            let name = String(cString: i.pointee.ifa_name)
+            guard name == "en0" || ["pdp_ip", "awdl", "llw", "ap"].contains(where: name.hasPrefix),
+                  let sa = i.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET6) else { continue }
+            let addr = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
+            out.insert(withUnsafeBytes(of: addr) { Array($0.prefix(8)) })
+        }
+        return out
     }
 
     private func read(_ c: NWConnection, _ sofar: Data) {
@@ -79,6 +109,7 @@ final class HandsRunner: XCTestCase {
 
     private func handle(_ r: [String: Any]) -> [String: Any] {
         guard r["token"] as? String == token else { return ["error": "Wrong token."] }
+        heard = Date()
         issue = nil
         do {
             var out = try perform(r)
@@ -95,14 +126,26 @@ final class HandsRunner: XCTestCase {
         return app
     }
 
+    /// A step meant for the open app must not land on whatever replaced it: the Lock Screen, or another app.
+    /// And XCTest takes more than a minute to give up reading an app that isn't in front, so that is never tried.
+    private func gone() -> String? {
+        guard let app, app.state != .runningForeground else { return nil }
+        return "\(bundle) is no longer in front. If the iPhone locked, ask the user to unlock it and to keep it awake (Settings > Display & Brightness > Auto-Lock). Then open the app again; open com.apple.springboard for the Home Screen."
+    }
+
     private func perform(_ r: [String: Any]) throws -> [String: Any] {
         let label = r["label"] as? String
+        if ["tap", "set", "scroll_to", "expect", "swipe", "type"].contains(r["type"] as? String ?? ""), let gone = gone() { throw Fail(text: gone) }
         let blocked = Set((r["blocked"] as? [String] ?? []).map { $0.lowercased() })
         let confirmed = r["confirmed"] as? Bool == true
         switch r["type"] as? String ?? "" {
         case "ping": return ["text": "ok"]
         case "quit": done = true; return ["text": "bye"]
-        case "home": XCUIDevice.shared.press(.home); return ["text": "went to the Home Screen"]
+        case "home":
+            XCUIDevice.shared.press(.home)
+            // Wait until the app has really left, so the next step can tell that it has.
+            for _ in 0..<20 where app != nil && app?.state == .runningForeground && bundle != "com.apple.springboard" { usleep(150_000) }
+            return ["text": "went to the Home Screen"]
         case "open":
             guard let id = r["app"] as? String, id.contains(".") else { throw Fail(text: "Give the app's bundle id.") }
             let a = XCUIApplication(bundleIdentifier: id)
@@ -113,7 +156,7 @@ final class HandsRunner: XCTestCase {
             return ["text": "opened \(id)"]
         case "look":
             var out: [String: Any] = ["app": bundle]
-            if app != nil {
+            if let gone = gone() { out["note"] = gone } else if app != nil {
                 let (nodes, screen) = try tree()
                 out["screen"] = [screen.width, screen.height]
                 out["nodes"] = nodes.map { $0.json }
@@ -138,6 +181,7 @@ final class HandsRunner: XCTestCase {
                 if let now = try? tree().0, Self.signature(now) != before { settle(); return ["text": "tapped \(name)"] }
                 usleep(150_000)
             }
+            if let gone = gone() { return ["text": "tapped \(name). Now \(gone)"] }
             return ["text": "tapped \(name) (nothing on screen changed)"]
         case "set":
             guard let label, let want = r["on"] as? Bool else { throw Fail(text: "set needs a label and on (true or false).") }
@@ -220,6 +264,7 @@ final class HandsRunner: XCTestCase {
     }
 
     private func tree() throws -> ([Node], CGSize) {
+        if let gone = gone() { throw Fail(text: gone) }
         let root = try current().snapshot()
         var out: [Node] = []
         func walk(_ s: XCUIElementSnapshot, _ depth: Int) {
