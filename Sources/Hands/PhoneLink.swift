@@ -121,8 +121,10 @@ actor PhoneLink {
     private func begin(_ device: Device) async throws {
         var team: Team?
         if !device.simulator {
-            if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.ScreenContinuity").isEmpty {
-                throw HandsError.message("iPhone Mirroring is open, and it can't share the phone with hands_phone. Another agent may be using it. Ask the user before quitting iPhone Mirroring, then try again.")
+            // iPhone Mirroring only works a locked iPhone, and hands_phone only an unlocked one. So with Mirroring open,
+            // an unlocked iPhone is not the one being mirrored and is free to use; a locked one may be.
+            if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.ScreenContinuity").isEmpty, await Self.lockState(device.id) != false {   // locked, or it wouldn't say
+                throw HandsError.message("\(device.name) is locked and iPhone Mirroring is open, so Mirroring may be using it, and they can't share an iPhone. Another agent may be working there. Use another iPhone, or ask the user before quitting iPhone Mirroring and unlocking this one.")
             }
             if device.developerModeOff {
                 throw HandsError.message("Developer Mode is off on \(device.name). Ask the user to turn it on in Settings > Privacy & Security > Developer Mode (the iPhone restarts, then asks once more), then try again.")
@@ -205,8 +207,11 @@ actor PhoneLink {
     }
 
     /// Whether the iPhone wants its passcode now. False when it can't be asked.
-    private static func isLocked(_ id: String) async -> Bool {
-        (await devicectl(["device", "info", "lockState", "--device", id]))?["passcodeRequired"] as? Bool ?? false
+    private static func isLocked(_ id: String) async -> Bool { await lockState(id) ?? false }
+
+    /// The same, or nil when the iPhone wouldn't say.
+    private static func lockState(_ id: String) async -> Bool? {
+        (await devicectl(["device", "info", "lockState", "--device", id]))?["passcodeRequired"] as? Bool
     }
 
     /// One device's facts from devicectl. It is moving them under "properties"; read that first, then the old places.

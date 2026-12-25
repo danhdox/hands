@@ -59,6 +59,9 @@ check "a runner killed part-way is reported, with how far it got" "Step 3 of 4 d
 OUT=$(phone '[{"type":"tap","label":"About"},{"type":"expect","label":"Model Name"}]')
 check "the next call starts it again, back in the same app" 'saw "Model Name"' "Error" "$OUT"
 
+OUT=$(phone "[$SETTINGS,{\"type\":\"tap\",\"label\":\"Accessibility\"},{\"type\":\"tap\",\"label\":\"Motion\"},{\"type\":\"expect\",\"label\":\"Reduce Motion\",\"value\":\"off\"}]")
+check "a switch's value is checked as on or off" 'saw "Reduce Motion"' "Error" "$OUT"
+
 OUT=$(phone --disconnect)
 check "disconnect" "Disconnected from" "Error" "$OUT"
 exit $FAILED

@@ -206,7 +206,16 @@ final class HandsRunner: XCTestCase {
             repeat {
                 let (nodes, screen) = try tree()
                 if let n = Self.find(label, r, nodes), Self.visible(n.frame, screen) {
-                    if let v = r["value"] as? String, n.value != v { throw Fail(text: "\"\(label)\" reads \"\(n.value)\", expected \"\(v)\".") }
+                    if let v = r["value"] as? String {
+                        // A row's text and its switch share a name: read the one that has a value. A switch reads on or off.
+                        let q = label.lowercased()
+                        let named = [n] + nodes.filter { ($0.label.lowercased() == q || $0.id.lowercased() == q) && Self.visible($0.frame, screen) }
+                        func reads(_ m: Node) -> String { [.switch, .toggle].contains(m.type) ? (m.isOn == true ? "on" : m.isOn == false ? "off" : m.value) : m.value }
+                        guard named.contains(where: { $0.value == v || reads($0).lowercased() == v.lowercased() }) else {
+                            let shown = named.first { !$0.value.isEmpty } ?? n
+                            throw Fail(text: "\"\(label)\" reads \"\(reads(shown))\", expected \"\(v)\".")
+                        }
+                    }
                     return ["text": "saw \"\(n.label)\""]
                 }
                 usleep(250_000)
@@ -266,12 +275,16 @@ final class HandsRunner: XCTestCase {
     private func tree() throws -> ([Node], CGSize) {
         if let gone = gone() { throw Fail(text: gone) }
         let root = try current().snapshot()
-        var out: [Node] = []
+        var out: [Node] = [], far = 0
+        // A long web page has thousands of items off screen. They must not crowd out what is on screen, such as the browser's own bar, which comes last.
+        let onScreen = CGRect(origin: .zero, size: root.frame.size)
         func walk(_ s: XCUIElementSnapshot, _ depth: Int) {
-            guard depth < 120, out.count < 3000 else { return }
+            guard depth < 120, out.count < 4500 else { return }
             let value = s.value.map { "\($0)" } ?? ""
             let keep: Set<XCUIElement.ElementType> = [.button, .switch, .toggle, .textField, .textView, .secureTextField, .searchField, .alert, .sheet, .keyboard, .slider, .tabBar, .toolbar]
-            if s.frame.width > 0, s.frame.height > 0, !s.label.isEmpty || !s.identifier.isEmpty || keep.contains(s.elementType) {
+            let near = s.frame.intersects(onScreen)
+            if !near { far += 1 }
+            if s.frame.width > 0, s.frame.height > 0, near || far <= 2500, !s.label.isEmpty || !s.identifier.isEmpty || keep.contains(s.elementType) {
                 // Never pass on what's in a password field.
                 out.append(Node(type: s.elementType, label: s.label, id: s.identifier, value: s.elementType == .secureTextField ? "" : value,
                                 frame: s.frame, enabled: s.isEnabled, selected: s.isSelected))
