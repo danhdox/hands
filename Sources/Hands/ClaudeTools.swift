@@ -513,7 +513,7 @@ final class ToolHost {
             var action = given
             // A target named by its label ("Equals", "New Document") instead of an id.
             if action.element == nil, action.x == nil, idx < raw.count, let label = raw[idx]["label"] as? String, !label.isEmpty,
-               !["open_app", "use_window", "wait", "menu"].contains(action.type) {
+               !["open_app", "use_window", "wait", "menu", "expect"].contains(action.type) {
                 do { try await resolve(label: label, for: &action, ctx: &ctx) }
                 catch { return await failure(at: action, error.localizedDescription, shown: nil) }
             }
@@ -557,6 +557,27 @@ final class ToolHost {
                                                    windowTitle: ctx.windowID.flatMap { Windows.find($0)?.title } ?? "") }
                 notes.append(msg)
                 pendingLogs.append(PendingLog(action: action, app: nil, windowID: ctx.windowID, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
+            case "expect":
+                // Waits for something to show up (a result, a sheet, the next screen), so the steps that depend on it
+                // can ride in the same call instead of costing the agent another turn. A miss stops the batch.
+                let label = ((idx < raw.count ? raw[idx]["label"] as? String : nil) ?? action.text ?? "").trimmingCharacters(in: .whitespaces)
+                guard !label.isEmpty else { return await failure(at: action, "expect needs a label: the title or text to wait for.", shown: nil) }
+                if dryRun { notes.append("DRY RUN: would wait for \"\(label)\""); break }
+                let limit = max(0.3, min(15, (action.ms ?? 3000) / 1000)), end = Date().addingTimeInterval(limit), want = label.lowercased()
+                var seen: AXItem?
+                repeat {
+                    let w = ctx.windowID.flatMap { Windows.find($0) }
+                    let now = AXSnapshot.collect(pid: ctx.pid, within: w?.frame ?? ctx.shot.bounds, window: w?.frame, windowID: w?.id, limit: 200)
+                    seen = now.first { $0.title.lowercased() == want } ?? now.first { $0.title.lowercased().contains(want) }
+                    if seen != nil || seats[session]?.stopped == true { break }
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                } while Date() < end
+                guard let seen else {
+                    return await failure(at: action, "\"\(label)\" didn't show up within \(String(format: "%g", limit)) s. The actions after it were not run.", shown: nil)
+                }
+                let msg = "saw \"\(seen.title.prefix(80))\""
+                notes.append(msg)
+                pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
             case "use_window":
                 guard let wid = action.window, let w = Windows.find(CGWindowID(wid)) else { throw HandsError.message("No such window.") }
                 look = try await capture(w).1
@@ -866,7 +887,8 @@ enum MCPBridge {
     Every call costs you a turn, so use as few as you can. Fastest loop: hands_look with app (it opens the app in the background if it isn't running; \
     hands_windows is only for choosing among several windows) -> ONE hands_act with every action you can foresee -> read its reply, which carries a fresh \
     screenshot and the elements that changed. Do NOT call hands_look after hands_act unless waiting for something slow to finish loading, and don't \
-    send one action per call. When you already know what the controls are called (Calculator keys, a toolbar button, a menu path), skip the look: \
+    send one action per call. When a later step depends on something showing up (a result, a sheet, the next screen), put \
+    {"type":"expect","label":"…"} before it in the same call: it waits for that text, and stops the batch if it never comes. When you already know what the controls are called (Calculator keys, a toolbar button, a menu path), skip the look: \
     hands_act with app and actions that name their target by label, starting with open_app if the app may be closed. \
     Targets: label or an element id from the latest hands_look or hands_act of that window; prefer them, menu actions and set_value over x,y clicks. \
     Apps that draw their own UI (some pro video and 3D apps, games) may ignore background clicks. Use hands_draw/hands_say to show the user things. \
@@ -897,7 +919,7 @@ enum MCPBridge {
     static let actionSchema: [String: Any] = [
         "type": "object", "required": ["type"],
         "properties": [
-            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait", "select", "format"]],
+            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait", "expect", "select", "format"]],
             "element": ["type": "integer", "description": "Element id from the latest hands_look or hands_act of this window"],
             "label": ["type": "string", "description": "Instead of element: the control's title as the element list shows it, e.g. \"Equals\". Works without a look first, and for a control that only appears after an earlier action in the same call"],
             "x": ["type": "number", "description": "Screenshot pixels"], "y": ["type": "number"],
@@ -908,7 +930,7 @@ enum MCPBridge {
             "window": ["type": "integer", "description": "Window id for use_window"],
             "to": ["type": "integer", "description": "drag: element id to drop on"],
             "x2": ["type": "number", "description": "drag: drop point, screenshot pixels"], "y2": ["type": "number"],
-            "ms": ["type": "number", "description": "wait: duration in milliseconds (100-5000)"],
+            "ms": ["type": "number", "description": "wait: duration in milliseconds (100-5000). expect: how long to wait for label to show up (default 3000, up to 15000)"],
             "confirmed": ["type": "boolean", "description": "Set true ONLY after explicit user confirmation for forbidden commit actions (Share/Post/Publish/Send/Delete/Discard/Pay)"],
         ],
     ]

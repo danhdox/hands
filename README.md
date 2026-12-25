@@ -100,7 +100,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 
 `Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
 
-An agent's time goes mostly on its own turns, so the tools are built to need few of them: a task in an app whose controls the agent can name takes one `hands_act` call (open the app, press the controls by label, read the result from the reply), and anything else takes a `hands_look` and one `hands_act`. Key names are taken as agents write them (`page_down`, `PageDown`, `ArrowLeft`, `ctrl+c`, `⌘S`).
+An agent's time goes mostly on its own turns, so the tools are built to need few of them: a task in an app whose controls the agent can name takes one `hands_act` call (open the app, press the controls by label, read the result from the reply), and anything else takes a `hands_look` and one `hands_act`. An `expect` step waits for a result or the next screen inside the same call, and stops the batch if it never shows. Key names are taken as agents write them (`page_down`, `PageDown`, `ArrowLeft`, `ctrl+c`, `⌘S`).
 
 ## Use an iPhone
 
