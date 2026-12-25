@@ -108,7 +108,7 @@ An agent's time goes mostly on its own turns, so the tools are built to need few
 
 You need Xcode signed in to an Apple Account (a free one works), and an iPhone on iOS 17 or later that is paired, in Developer Mode, unlocked, and not in use by you or iPhone Mirroring. A cable or the same Wi-Fi both work. A booted simulator works too.
 
-The first run on an iPhone takes a few minutes. It builds the runner and signs it with your own Apple team, which adds the iPhone to that team's devices and makes two app IDs there (`app.hands.phone.<team>` and its runner), then installs two apps on the iPhone. The iPhone may ask for its passcode to allow UI automation, and with a free account you trust yourself once in Settings > General > VPN & Device Management. An agent that calls while this is going on is told what Hands is waiting for and to call again.
+The first run on an iPhone takes a few minutes. It builds the runner and signs it with your own Apple team, which adds the iPhone to that team's devices and makes two app IDs there (`app.hands.phone.<team>` and its runner), then installs two apps on the iPhone. Before that, Xcode may spend several minutes preparing an iPhone it hasn't used before; keep it unlocked. Have the iPhone in hand: it may ask for its passcode to allow UI automation, and waits only about a minute for it, and with a free account you trust yourself once in Settings > General > VPN & Device Management. An agent that calls while this is going on is told what Hands is waiting for and to call again.
 
 - **Several Apple teams.** Hands uses the one it is signed with itself, or the only one with a development certificate on this Mac. Otherwise it asks; `hands phone --team "Team name"` settles it once.
 - **Several iPhones.** Name one with `--device`. Each has its own runner, so two agents can work two iPhones at once.
@@ -122,7 +122,7 @@ hands phone '[{"type":"open","app":"com.apple.Preferences"},{"type":"tap","label
 
 - **Flows.** Add `--save-flow name` to keep steps that worked, and `--flow name --vars '{"caption":"…"}'` to replay them with `{{caption}}` filled in. A replay uses no model. It stops at the first `expect` or `set` that doesn't match and returns the screen.
 - **Stops before it matters.** Share, Post, Send, Delete, Buy and similar buttons are refused unless you confirmed that step, and a confirmation is never saved in a flow.
-- **Tested so far** on the iOS Simulator only.
+- **Tested so far** on the iOS Simulator and on one real iPhone (an iPhone 11 Pro on iOS 27.2.1, over Wi-Fi), in Settings: opening, tapping, scrolling, reading switches, refusing a blocked button, and saving and replaying a flow. Turning a switch on or off has only been tested on the simulator.
 
 ## How it works
 

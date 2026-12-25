@@ -146,7 +146,7 @@ actor PhoneLink {
             p.executableURL = URL(fileURLWithPath: "/usr/bin/xcodebuild")
             // No time limit on the test: the runner serves until Hands tells it to stop.
             p.arguments = ["test-without-building", "-xctestrun", testrun.path, "-destination", "id=\(device.id)", "-derivedDataPath", derived.path, "-test-timeouts-enabled", "NO"]
-                + (device.simulator ? [] : ["-destination-timeout", "60"])
+                + (device.simulator ? [] : ["-destination-timeout", "280"])   // the first time, Xcode copies files from the iPhone before it can be used
             // xcodebuild hands TEST_RUNNER_ variables to the runner on the phone. Not arguments, so `ps` never shows the token.
             p.environment = ProcessInfo.processInfo.environment.merging(["TEST_RUNNER_HANDS_TOKEN": token, "TEST_RUNNER_HANDS_PORT": "\(port)"]) { $1 }
             let out = try FileHandle(forWritingTo: log)
@@ -172,6 +172,7 @@ actor PhoneLink {
                 }
             }
             let exited = !p.isRunning
+            let locked = device.simulator ? false : await Self.isLocked(device.id)
             if !exited { p.terminate() }
             let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
             if reused, !device.simulator, text.range(of: "provisioning profile|code signature|codesign|0xe80080|certificate", options: [.regularExpression, .caseInsensitive]) != nil { continue }
@@ -179,7 +180,7 @@ actor PhoneLink {
             let fallback = text.contains("testServe") ? "The runner started on \(device.name), but this Mac couldn't reach it \(host.map { "at \($0)" } ?? "because Xcode gave no tunnel address for it"). Disconnect and reconnect the iPhone, then try again."
                 : exited ? "Check the iPhone is unlocked, awake and connected."
                 : "The runner didn't answer in time. Check the iPhone is unlocked and awake, and look at its screen: it may be asking for the passcode to allow UI automation, or to trust the developer."
-            throw HandsError.message("Couldn't start on \(device.name). \(Self.reason(text) ?? fallback) Details: \(log.path)")
+            throw HandsError.message("Couldn't start on \(device.name). \(locked ? "The iPhone is locked. Ask the user to unlock it and keep it awake, then try again. " : "")\(Self.reason(text) ?? fallback) Details: \(log.path)")
         }
     }
 
@@ -201,6 +202,11 @@ actor PhoneLink {
         _ = await shell("/usr/bin/xcrun", ["devicectl"] + args + ["--json-output", tmp.path], timeout: 60)
         guard let d = try? Data(contentsOf: tmp), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         return j["result"] as? [String: Any]
+    }
+
+    /// Whether the iPhone wants its passcode now. False when it can't be asked.
+    private static func isLocked(_ id: String) async -> Bool {
+        (await devicectl(["device", "info", "lockState", "--device", id]))?["passcodeRequired"] as? Bool ?? false
     }
 
     /// One device's facts from devicectl. It is moving them under "properties"; read that first, then the old places.
@@ -391,7 +397,7 @@ actor PhoneLink {
         ("agreed to the xcode license|xcodebuild -license", false, "Xcode's license hasn't been accepted. Ask the user to open Xcode once and accept it."),
         ("developer mode", false, "Developer Mode is off on the iPhone. Ask the user to turn it on in Settings > Privacy & Security > Developer Mode; the iPhone restarts."),
         ("passcode protected|device is locked|is locked|could not be, unlocked|to be unlocked|unlock ", true, "The iPhone is locked. Ask the user to unlock it and keep it awake."),
-        ("ui automation", true, "The iPhone needs UI automation allowed. Ask the user to look at the iPhone and type its passcode if it asks, or to turn on Settings > Developer > Enable UI Automation."),
+        ("ui automation|enabling automation mode", true, "The iPhone needs UI automation allowed. Ask the user to have the iPhone in hand and type its passcode when it asks (it waits about a minute), then try again, or to turn on Settings > Developer > Enable UI Automation."),
         ("explicitly trusted|untrusted developer", true, "The iPhone doesn't trust the developer yet. Ask the user to open Settings > General > VPN & Device Management on the iPhone and trust their own Apple Account, then try again."),
         ("session has expired|unable to log in|please log in|no account for team|no accounts|failed to log in", false, "Xcode's Apple Account needs signing in again. Ask the user to open Xcode > Settings > Accounts."),
         ("program license agreement|pla update|agree to the latest", false, "Apple wants a new agreement accepted. Ask the user to sign in at developer.apple.com/account and accept it."),
@@ -401,7 +407,8 @@ actor PhoneLink {
         ("requires a development team|no signing certificate|no profiles for|provisioning profile|code signature|codesign", false,
          "Signing the runner failed. Ask the user to check Xcode > Settings > Accounts shows the team with a development certificate; pass another team as team if this is the wrong one."),
         ("is not installed. to use with xcode|platform is not installed|is not installed.*download", false, "Xcode has no iOS platform that matches the iPhone. Ask the user to install it in Xcode > Settings > Components."),
-        ("shared cache symbols|preparing the device|preparing debugger|is busy", true, "Xcode is still preparing the iPhone, which can take several minutes the first time it is connected. Try again shortly."),
+        ("shared cache symbols|preparing the device|preparing debugger|is busy|error:preparing |xcode will continue when", true,
+         "Xcode is still preparing the iPhone, which can take several minutes the first time. Ask the user to keep it unlocked (a cable is much faster than Wi-Fi), then try again."),
         ("trust this computer|not paired|is not trusted", true, "The iPhone hasn't trusted this Mac. Ask the user to unlock it and tap Trust."),
         ("unable to find a destination|timed out waiting for all destinations|not connected|unavailable", false, "Xcode can't reach the iPhone. Ask the user to check it is plugged in or on the same Wi-Fi, unlocked, and trusted."),
         ("started without hands", false, "The runner started on the iPhone but xcodebuild didn't pass it Hands' settings, so it stopped."),

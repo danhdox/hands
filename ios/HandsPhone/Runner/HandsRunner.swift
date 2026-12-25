@@ -259,7 +259,7 @@ final class HandsRunner: XCTestCase {
         static let names: [XCUIElement.ElementType: String] = [
             .button: "button", .staticText: "text", .switch: "switch", .toggle: "switch", .textField: "field", .textView: "field", .secureTextField: "password",
             .searchField: "search", .cell: "cell", .image: "image", .link: "link", .tab: "tab", .alert: "alert", .sheet: "sheet", .slider: "slider",
-            .navigationBar: "navbar", .keyboard: "keyboard", .key: "key", .scrollView: "scroll", .table: "table", .collectionView: "list", .picker: "picker", .pickerWheel: "wheel",
+            .navigationBar: "navbar", .keyboard: "keyboard", .key: "key", .tabBar: "tabbar", .toolbar: "toolbar", .scrollView: "scroll", .table: "table", .collectionView: "list", .picker: "picker", .pickerWheel: "wheel",
         ]
     }
 
@@ -270,7 +270,7 @@ final class HandsRunner: XCTestCase {
         func walk(_ s: XCUIElementSnapshot, _ depth: Int) {
             guard depth < 120, out.count < 3000 else { return }
             let value = s.value.map { "\($0)" } ?? ""
-            let keep: Set<XCUIElement.ElementType> = [.button, .switch, .toggle, .textField, .textView, .secureTextField, .searchField, .alert, .sheet, .keyboard, .slider]
+            let keep: Set<XCUIElement.ElementType> = [.button, .switch, .toggle, .textField, .textView, .secureTextField, .searchField, .alert, .sheet, .keyboard, .slider, .tabBar, .toolbar]
             if s.frame.width > 0, s.frame.height > 0, !s.label.isEmpty || !s.identifier.isEmpty || keep.contains(s.elementType) {
                 // Never pass on what's in a password field.
                 out.append(Node(type: s.elementType, label: s.label, id: s.identifier, value: s.elementType == .secureTextField ? "" : value,
@@ -301,6 +301,17 @@ final class HandsRunner: XCTestCase {
         f.midX > 0 && f.midX < s.width && f.midY > 50 && f.midY < s.height - 30
     }
 
+    /// Whether a bar floating at the bottom (search, tabs, a toolbar) lies over the middle of a control, where the tap would go.
+    /// What is in the bar itself isn't covered by it. A search field's glass reaches past the frame it reports.
+    static func covered(_ n: Node, _ nodes: [Node], _ s: CGSize) -> Bool {
+        let p = CGPoint(x: n.frame.midX, y: n.frame.midY)
+        return nodes.contains { b in
+            guard [.searchField, .tabBar, .toolbar].contains(b.type), b.frame.midY > s.height * 0.75, b.frame.height < s.height * 0.25 else { return false }
+            let glass = b.type == .searchField ? b.frame.insetBy(dx: -14, dy: -14) : b.frame
+            return glass.contains(p) && !glass.contains(n.frame)
+        }
+    }
+
     /// The best match for a label: exact first, then one that starts with it, then one that contains it.
     static func find(_ label: String, _ r: [String: Any], _ nodes: [Node]) -> Node? {
         let q = label.lowercased()
@@ -320,10 +331,15 @@ final class HandsRunner: XCTestCase {
     /// Finds a label, scrolling to it if it is off screen. Stops when the page stops moving.
     private func bring(_ label: String, _ r: [String: Any]) throws -> Node {
         var last = "", still = 0
+        // A long page takes seconds to read each time, and the Mac takes a phone that is silent for 90 seconds as lost.
+        let end = Date().addingTimeInterval(40)
         for _ in 0..<25 {
+            if Date() > end { throw Fail(text: "Couldn't find \"\(label)\" after scrolling this long page for 40 seconds. Look at the page, and swipe or use its search to get closer.") }
             let (nodes, screen) = try tree()
             let hit = Self.find(label, r, nodes)
-            if let hit, Self.visible(hit.frame, screen) {
+            // A row under a floating bar is scrolled clear first; if the page won't move any further, it is tapped where it is.
+            let covered = hit.map { Self.covered($0, nodes, screen) } ?? false
+            if let hit, Self.visible(hit.frame, screen), !covered || still >= 1 {
                 // Only trust a position that holds still, or the tap lands where the control used to be.
                 usleep(120_000)
                 if let again = Self.find(label, r, try tree().0), again.frame == hit.frame { return again }
@@ -333,7 +349,7 @@ final class HandsRunner: XCTestCase {
             still = sig == last ? still + 1 : 0
             if still >= 2 { break }
             last = sig
-            let up = hit.map { $0.frame.midY >= screen.height - 30 } ?? (r["direction"] as? String != "down")
+            let up = hit.map { covered || $0.frame.midY >= screen.height - 30 } ?? (r["direction"] as? String != "down")
             try swipe(up ? "up" : "down", 0.4, CGPoint(x: screen.width / 2, y: screen.height * 0.5), screen)
             usleep(350_000)
         }
