@@ -287,6 +287,8 @@ enum UserInput {
 
     /// Waits for the user to pause (a few seconds without a touch), then gives up with a clear message.
     static func waitUntilAway(upTo seconds: Double = 45) async throws {
+        // A hidden test copy runs while the user works: it must never take their pointer or keyboard.
+        if Config.noOverlay { throw HandsError.message("This needs the real pointer or keyboard, which a hidden test copy never takes.") }
         let end = Date().addingTimeInterval(seconds)
         while idle < needed {
             // No point waiting if they can't have been away long enough by then.

@@ -288,10 +288,17 @@ final class ToolHost {
     private func capture(_ w: WindowInfo?) async throws -> (CGWindowID, Look) {
         if let w {
             let t0 = Date()
-            let shot = try await ScreenGrabber.capture(window: w.id)
+            // The picture is taken off the main thread while the elements are read on it.
+            async let picture = ScreenGrabber.capture(window: w.id)
+            var items = AXSnapshot.collect(pid: w.pid, within: w.frame, window: w.frame, windowID: w.id, limit: 200)
             let t1 = Date()
-            let items = AXSnapshot.collect(pid: w.pid, within: shot.bounds, window: w.frame, windowID: w.id, limit: 200)
-            NSLog("Hands capture %u: shot %.0f ms, %d elements %.0f ms", w.id, t1.timeIntervalSince(t0) * 1000, items.count, Date().timeIntervalSince(t1) * 1000)
+            let shot = try await picture
+            let moved = abs(shot.bounds.minX - w.frame.minX) + abs(shot.bounds.minY - w.frame.minY)
+                + abs(shot.bounds.width - w.frame.width) + abs(shot.bounds.height - w.frame.height)
+            if moved > 1 {   // the window moved in between, so the two don't line up
+                items = AXSnapshot.collect(pid: w.pid, within: shot.bounds, window: shot.bounds, windowID: w.id, limit: 200)
+            }
+            NSLog("Hands capture %u: %d elements %.0f ms, then %.0f ms more for the picture", w.id, items.count, t1.timeIntervalSince(t0) * 1000, Date().timeIntervalSince(t1) * 1000)
             let look = Look(shot: shot, items: items, pid: w.pid, incomplete: AXSnapshot.lastWasIncomplete)
             looks[w.id] = look
             return (w.id, look)
@@ -304,9 +311,24 @@ final class ToolHost {
         return (0, look)
     }
 
+    /// The elements worth a line: a button's own text or icon, listed again inside the button, says nothing
+    /// new, and neither does an unnamed cell around a named thing. Ids are unchanged, so some are skipped.
+    static func worthListing(_ items: [AXItem]) -> [AXItem] {
+        let passive: Set<String> = ["StaticText", "Image"], boxes: Set<String> = ["Row", "OutlineRow", "Cell"]
+        let controls = items.filter { !passive.contains($0.role) && !boxes.contains($0.role) }
+        let named = items.filter { !$0.title.isEmpty }
+        return items.filter { e in
+            if passive.contains(e.role) {
+                return !controls.contains { $0.frame.insetBy(dx: -1, dy: -1).contains(e.frame) && (e.title.isEmpty || $0.title == e.title) }
+            }
+            if e.role == "Cell", e.title.isEmpty { return !named.contains { $0.id != e.id && e.frame.insetBy(dx: -1, dy: -1).contains($0.frame) } }
+            return true
+        }
+    }
+
     /// One line per element, as agents read them.
     private static func lines(_ look: Look) -> [String] {
-        look.items.map { e in
+        worthListing(look.items).map { e in
             let r = look.shot.rectToImage(e.frame)
             return "\(e.id) \(e.role) \"\(e.title)\" [\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))]"
         }
@@ -392,7 +414,25 @@ final class ToolHost {
         throw HandsError.message("No element labelled \"\(label)\" in this window. Use an element id or x,y from the list below.")
     }
 
+    /// Part of the last look, sharper. The look itself stays as it was, so its ids and x,y still hold.
+    private func zoom(_ area: [Double], _ args: [String: Any]) async throws -> [String: Any] {
+        guard area.count == 4, area[2] >= 4, area[3] >= 4 else { throw HandsError.message("zoom takes [x, y, width, height] in screenshot pixels.") }
+        guard let w = window(for: args) else { throw HandsError.message("zoom needs the app or window_id of a window you have looked at.") }
+        guard let last = looks[w.id] else { throw HandsError.message("Call hands_look on this window first: zoom is measured on its screenshot.") }
+        let now = Windows.find(w.id)?.frame ?? w.frame
+        guard abs(now.width - last.shot.bounds.width) < 2, abs(now.height - last.shot.bounds.height) < 2 else {
+            throw HandsError.message("The window changed size since that screenshot. Call hands_look again, then zoom.")
+        }
+        let r = last.shot.rectToGlobal(CGRect(x: area[0], y: area[1], width: area[2], height: area[3]))
+            .offsetBy(dx: now.minX - last.shot.bounds.minX, dy: now.minY - last.shot.bounds.minY)
+        let url = try await ScreenGrabber.zoom(window: w.id, to: r)
+        var out: [String: Any] = ["text": "Closer view of [\(area.map { String(Int($0)) }.joined(separator: ","))] in window \(w.id). For reading only: x,y and ids still refer to the last whole screenshot.", "image_path": url.path]
+        if args["include_image"] as? Bool != false { out["image"] = (try? Data(contentsOf: url))?.base64EncodedString() ?? "" }
+        return out
+    }
+
     private func look(_ args: [String: Any]) async throws -> [String: Any] {
+        if let area = args["zoom"] as? [NSNumber] { return try await zoom(area.map(\.doubleValue), args) }
         var w = window(for: args)
         var opened = ""
         // An app that isn't open yet is opened in the background, as hands_open_app would, so an agent
@@ -469,6 +509,8 @@ final class ToolHost {
         if let name = args["flow"] as? String { raw = try PhoneFlow.load(name, vars: vars, dir: "mac-flows") + raw }
         let fast = args["fast"] as? Bool == true
         var cut = false
+        // The last step was an `expect` that found its text: the agent has its proof in words.
+        var proven = false
         let actions = try JSONDecoder().decode([Action].self, from: JSONSerialization.data(withJSONObject: raw))
         guard !actions.isEmpty else { throw HandsError.message("No actions given.") }
         let dryRun = (args["dry_run"] as? Bool) ?? false
@@ -519,13 +561,25 @@ final class ToolHost {
             pendingLogs.removeAll()
         }
 
+        var openedEmpty = false
+        /// Whether this batch is about an app's window, and not the whole display.
+        var inWindow: Bool { ctx.windowID != nil || openedEmpty }
+        /// The window to show in the reply. If the one worked in has closed, the app's next one: never the user's
+        /// whole screen, which isn't what the agent asked about.
+        func windowNow() -> WindowInfo? {
+            // A window that just closed can still be found by id, as a blank picture; the list leaves it out.
+            if let id = ctx.windowID, let w = Windows.find(id), w.onScreen || Windows.all().contains(where: { $0.id == id }) { return w }
+            return inWindow ? Windows.front(of: ctx.pid) : nil
+        }
+
         /// The reply when an action fails: what was done, the failure, and the window as it is now.
         func failure(at action: Action, _ message: String, shown point: CGPoint?) async -> [String: Any] {
             notes.append("FAILED \(action.type): \(message)")
             pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: point, beforeShot: ctx.shot.url.path, result: nil, error: message))
             scheduleCursorHide()
             let failText = notes.joined(separator: "\n") + "\nStopped at the failure."
-            if lookAfter, let (wid, fresh) = try? await capture(ctx.windowID.flatMap { Windows.find($0) }) {
+            let here = windowNow()
+            if lookAfter, here != nil || !inWindow, let (wid, fresh) = try? await capture(here) {
                 flushLogs(afterShot: fresh.shot.url.path)
                 var out: [String: Any] = ["text": failText + (fresh.items.isEmpty ? "" : "\n" + elementsAfter(fresh, window: wid)),
                                           "image_path": fresh.shot.url.path, "steps_ms": stepMs]
@@ -541,6 +595,11 @@ final class ToolHost {
         let session = current
         for (idx, given) in actions.enumerated() {
             var action = given
+            // An app opened with no window may have one by now (a menu step opened it, or it was slow to start).
+            if openedEmpty, let w = Windows.front(of: ctx.pid) {
+                ctx = ActionContext(pid: ctx.pid, windowID: w.id, shot: ctx.shot, items: [])
+                openedEmpty = false
+            }
             // A target named by its label ("Equals", "New Document") instead of an id.
             if action.element == nil, action.x == nil, idx < raw.count, let label = raw[idx]["label"] as? String, !label.isEmpty,
                !["open_app", "use_window", "wait", "menu", "expect"].contains(action.type) {
@@ -569,6 +628,7 @@ final class ToolHost {
                     let app = try await AppLocator.open(named: action.text ?? "")
                     let w = try await waitForWindow(app.processIdentifier)
                     ctx = ActionContext(pid: app.processIdentifier, windowID: w?.id, shot: look.shot, items: [])
+                    openedEmpty = w == nil
                     let msg = "opened \(action.text ?? "")" + (w.map { " (window \($0.id))" } ?? " (no window yet)")
                     notes.append(msg)
                     pendingLogs.append(PendingLog(action: action, app: action.text, windowID: w?.id, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
@@ -616,6 +676,7 @@ final class ToolHost {
                     return await failure(at: action, "\"\(label)\" didn't show up within \(String(format: "%g", limit)) s. The actions after it were not run.", shown: nil)
                 }
                 // Name what was matched: a "5" key on screen all along is no sign that the answer is 5.
+                proven = idx == actions.count - 1
                 let msg = "saw \(seen.role) \"\(seen.title.prefix(80))\""
                 notes.append(msg)
                 pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
@@ -674,7 +735,11 @@ final class ToolHost {
         if lookAfter {
             let settleNs: UInt64 = (!dryRun && ActionRunner.isContinuity(ctx.pid)) ? 320_000_000 : 180_000_000
             try? await Task.sleep(nanoseconds: settleNs)
-            let targetWin = ctx.windowID.flatMap { Windows.find($0) }
+            let targetWin = windowNow()
+            if inWindow, targetWin == nil {
+                flushLogs(afterShot: nil)
+                return ["text": notes.joined(separator: "\n") + "\nThe app has no window open now, so there is nothing to show. Use a menu action such as \"File > New\", or call hands_look with its name in a moment."]
+            }
             let lookStart = Date()
             if let (wid, fresh) = try? await capture(targetWin) {
                 flushLogs(afterShot: fresh.shot.url.path)
@@ -684,8 +749,11 @@ final class ToolHost {
                 } else {
                     text += "Fresh screenshot and updated elements included — no need to call hands_look next.\n"
                 }
+                // A picture is the slowest part of a reply to read. Left out only when nobody asked either way and the text says it all.
+                let enough = args["include_image"] == nil && proven && !fresh.incomplete && !fresh.items.isEmpty
+                if enough { text += "No screenshot, since what you expected was found. Add include_image: true if you need one.\n" }
                 var out: [String: Any] = ["text": text, "image_path": fresh.shot.url.path, "steps_ms": stepMs, "look_ms": ms(lookStart)]
-                if includeImage {
+                if includeImage, !enough {
                     out["image"] = (try? Data(contentsOf: fresh.shot.url))?.base64EncodedString() ?? ""
                 }
                 return out
@@ -938,7 +1006,7 @@ enum MCPBridge {
     hands_windows is only for choosing among several windows) -> ONE hands_act with every action you can foresee -> read its reply, which carries a fresh \
     screenshot and the elements that changed. Do NOT call hands_look after hands_act unless waiting for something slow to finish loading, and don't \
     send one action per call. When a later step depends on something showing up (a result, a sheet, the next screen), put \
-    {"type":"expect","label":"…"} before it in the same call: it waits for that text, and stops the batch if it never comes. When you already know what the controls are called (Calculator keys, a toolbar button, a menu path), skip the look: \
+    {"type":"expect","label":"…"} before it in the same call: it waits for that text, and stops the batch if it never comes. End with one when text can prove the job worked: the reply then skips the screenshot and is quicker to read. When you already know what the controls are called (Calculator keys, a toolbar button, a menu path), skip the look: \
     hands_act with app and actions that name their target by label, starting with open_app if the app may be closed. \
     Targets: label or an element id from the latest hands_look or hands_act of that window; prefer them, menu actions and set_value over x,y clicks. \
     Apps that draw their own UI (some pro video and 3D apps, games) may ignore background clicks. Use hands_draw/hands_say to show the user things. \
@@ -1005,13 +1073,16 @@ enum MCPBridge {
         return [
             ["name": "hands_windows", "description": "Mac computer use: list the windows of every app on all of the user's desktops, with ids, and which app they're using. Needed only to choose among several windows or to see what is open; to work in a known app, go straight to hands_look or hands_act with app.",
              "inputSchema": ["type": "object", "properties": [:]]],
-            ["name": "hands_look", "description": "Mac computer use: screenshot any app window (even covered or on another desktop) or the display, plus its clickable elements with ids. With app, opens the app in the background first if it isn't running. Use instead of a full-screen screenshot.",
-             "inputSchema": ["type": "object", "properties": target]],
+            ["name": "hands_look", "description": "Mac computer use: screenshot any app window (even covered or on another desktop) or the display, plus its clickable elements with ids. With app, opens the app in the background first if it isn't running. Use instead of a full-screen screenshot. With zoom, returns just that part of the last screenshot, sharper, for small text.",
+             "inputSchema": ["type": "object", "properties": target.merging([
+                "zoom": ["type": "array", "items": ["type": "number"], "description": "[x, y, width, height] in pixels of this window's latest screenshot. Ids and x,y keep referring to that whole screenshot."],
+             ]) { a, _ in a }]],
             ["name": "hands_act", "description": "Mac computer use: click, type and operate any app window in the background without moving the user's mouse or taking focus: click/drag/type/set_value/key/menu/scroll/open_app/use_window/wait, plus select (pick words in a text area) and format (bold/italic/plain in TextEdit), which work where background drags and greyed menus don't. A menu item greyed out in the background (Xcode's Product > Build, for one) usually has a toolbar button that still works (Xcode's Run button builds and runs); web form fields take set_value when typing doesn't reach them. In an iPhone simulator window (Device Hub or Simulator), click or double_click at x,y on the phone's screen to tap the device; one tap per call, then check the returned screenshot. Automatically returns a fresh screenshot and the elements that changed after the actions run (ids not listed again are unchanged) — do NOT call hands_look after hands_act unless waiting for something slow to finish loading; put every action you can foresee in one call. Coordinates are pixels of the latest screenshot of that window.",
              "inputSchema": ["type": "object", "required": ["actions"],
                              "properties": target.merging([
                                 "actions": ["type": "array", "items": actionSchema],
                                 "look_after": ["type": "boolean", "description": "Return a fresh screenshot and elements after actions finish (default true)."],
+                                "include_image": ["type": "boolean", "description": "Return a screenshot. By default there is one, except when the last action is an expect that found its text."],
                                 "fast": ["type": "boolean", "description": "Don't wait for the pointer to settle or for typed text to be shown between actions. For long batches the user needn't follow step by step."],
                                 "save_flow": ["type": "string", "description": "Save these actions under this name if they all succeed, to replay later with no thinking. Every target must be a label (no element ids or x,y); start with open_app and include expect steps as checks. Use {{name}} in text for values that change."],
                                 "flow": ["type": "string", "description": "Replay the saved steps of this name, then any actions given. It stops at the first step that fails and returns the window."],
@@ -1121,7 +1192,6 @@ enum MCPBridge {
                 var args = params["arguments"] as? [String: Any] ?? [:]
                 if name == "act" {
                     if args["look_after"] == nil { args["look_after"] = true }
-                    if args["include_image"] == nil { args["include_image"] = true }
                 }
                 var agent: [String: Any] = ["session": "\(getpid())"]
                 if let clientName { agent["client"] = clientName }
@@ -1405,7 +1475,7 @@ enum CLIBridge {
 
     Usage:
       hands windows
-      hands look [--window <id> | --app <name>] [--out <path>]
+      hands look [--window <id> | --app <name>] [--zoom x,y,w,h] [--out <path>]
       hands act  [--window <id> | --app <name>] [--dry-run] [--fast] [--flow <name>] [--vars <json>] [--save-flow <name>] [--actions <json> | <json>]
       hands open-app <name>
       hands draw [--window <id> | --app <name>] [--marks <json> | <json>] [--say <text>] [--seconds <n>]
@@ -1474,6 +1544,11 @@ enum CLIBridge {
         case "look":
             tool = "look"
             toolArgs["include_image"] = false
+            if let z = parsed.values["zoom"] {
+                let area = z.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                guard area.count == 4 else { fail("Usage: hands look --app <name> --zoom x,y,w,h", asJSON: asJSON) }
+                toolArgs["zoom"] = area
+            }
         case "open-app", "open_app":
             tool = "open_app"
             let name = parsed.values["name"] ?? parsed.positional.joined(separator: " ")

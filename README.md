@@ -85,7 +85,7 @@ New Claude Code sessions then have these tools:
 | Tool | What it does |
 |---|---|
 | `hands_windows` | Lists windows on every desktop |
-| `hands_look` | Takes a screenshot of one window (even covered or on another desktop) or the display, with its clickable elements. Given an app that isn't running, it opens it in the background first |
+| `hands_look` | Takes a screenshot of one window (even covered or on another desktop) or the display, with its clickable elements. Given an app that isn't running, it opens it in the background first. `zoom: [x,y,w,h]` returns just that part of the last screenshot, sharper, for small text |
 | `hands_act` | Clicks, drags, types, sets values, presses keys, uses menus, scrolls and opens apps, in the background. A step names its target by element id, by the control's label (`{"type":"click","label":"Equals"}`, no look needed) or by x,y. The reply lists the elements again, or in a big window only those that changed |
 | `hands_open_app` | Opens an app without bringing it in front, and returns its front window as `hands_look` does |
 | `hands_draw` | Draws on screen to show you something |
@@ -100,7 +100,7 @@ Every agent gets its own pointer, so you can always tell who is doing what:
 
 `Hands --mcp` is a thin bridge to the running app over an owner-only Unix socket, so the app's own permissions are used.
 
-An agent's time goes mostly on its own turns, so the tools are built to need few of them: a task in an app whose controls the agent can name takes one `hands_act` call (open the app, press the controls by label, read the result from the reply), and anything else takes a `hands_look` and one `hands_act`. An `expect` step waits for a result or the next screen inside the same call, and stops the batch if it never shows. Steps that worked can be kept with `save_flow` and replayed with `flow` and no thinking at all (`hands act --flow name --vars '{"n":"7"}'`); a saved flow names its targets by label, and stops at the first step that fails. A `hover` step moves a background pointer over a control, for apps that show things on hover. Key names are taken as agents write them (`page_down`, `PageDown`, `ArrowLeft`, `ctrl+c`, `⌘S`).
+An agent's time goes mostly on its own turns, so the tools are built to need few of them: a task in an app whose controls the agent can name takes one `hands_act` call (open the app, press the controls by label, read the result from the reply), and anything else takes a `hands_look` and one `hands_act`. An `expect` step waits for a result or the next screen inside the same call, and stops the batch if it never shows. A call that ends with an `expect` that was met replies in text only, unless it asks for a picture. Steps that worked can be kept with `save_flow` and replayed with `flow` and no thinking at all (`hands act --flow name --vars '{"n":"7"}'`); a saved flow names its targets by label, and stops at the first step that fails. A `hover` step moves a background pointer over a control, for apps that show things on hover. Key names are taken as agents write them (`page_down`, `PageDown`, `ArrowLeft`, `ctrl+c`, `⌘S`).
 
 ## Use an iPhone
 

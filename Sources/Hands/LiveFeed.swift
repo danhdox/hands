@@ -148,7 +148,7 @@ final class LiveFeed: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     }
 
     private func configuration(size: CGSize, maxLongEdge: CGFloat) -> SCStreamConfiguration {
-        let scale = min(maxLongEdge / max(size.width, size.height), 2)
+        let scale = ScreenGrabber.scale(for: size, maxLongEdge: maxLongEdge)
         let c = SCStreamConfiguration()
         c.width = max(1, Int((size.width * scale).rounded()))
         c.height = max(1, Int((size.height * scale).rounded()))

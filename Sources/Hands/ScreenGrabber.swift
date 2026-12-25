@@ -150,6 +150,23 @@ enum ScreenGrabber {
         return Shot(url: try save(image), pixelSize: CGSize(width: image.width, height: image.height), bounds: bounds)
     }
 
+    /// Pixels per point for a capture. Models scale pictures past about 1.2 million pixels down before reading
+    /// them, so a bigger one only costs time. Never fewer pixels than the screen's own points, or small text blurs.
+    static func scale(for size: CGSize, maxLongEdge: CGFloat) -> CGFloat {
+        let most = min(maxLongEdge / max(size.width, size.height, 1), 2)
+        return min(most, max(1, (1_200_000 / max(size.width * size.height, 1)).squareRoot()))
+    }
+
+    /// Part of a window (global points) at the sharpest the screen can give, for text too small to read in a whole look.
+    static func zoom(window id: CGWindowID, to area: CGRect) async throws -> URL {
+        let (image, bounds) = try await oneOff(window: id, maxLongEdge: 8192, full: true)
+        let k = CGFloat(image.width) / bounds.width
+        let part = CGRect(x: (area.minX - bounds.minX) * k, y: (area.minY - bounds.minY) * k, width: area.width * k, height: area.height * k)
+            .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !part.isEmpty, let crop = image.cropping(to: part) else { throw HandsError.message("That area is outside the window.") }
+        return try save(crop)
+    }
+
     /// Captures one window by itself, even when it's covered or on another desktop.
     static func capture(window id: CGWindowID, maxLongEdge: CGFloat = 1568) async throws -> Shot {
         if let (image, bounds) = await LiveFeed.frame(window: id, maxLongEdge: maxLongEdge) {
@@ -169,10 +186,10 @@ enum ScreenGrabber {
     private static var filters: [CGWindowID: SCContentFilter] = [:]
 
     /// One capture of a window by itself, with its bounds now (global points).
-    private static func oneOff(window id: CGWindowID, maxLongEdge: CGFloat) async throws -> (CGImage, CGRect) {
+    private static func oneOff(window id: CGWindowID, maxLongEdge: CGFloat, full: Bool = false) async throws -> (CGImage, CGRect) {
         if let filter = filterLock.withLock({ filters[id] }) {
             if let frame = LiveFeed.bounds(of: id)?.frame, frame.width >= 1, frame.height >= 1,
-               let image = try? await grab(filter, size: frame.size, maxLongEdge: maxLongEdge, cursor: false, attempts: 1) {
+               let image = try? await grab(filter, size: frame.size, maxLongEdge: maxLongEdge, cursor: false, attempts: 1, full: full) {
                 return (image, frame)
             }
             filterLock.withLock { filters[id] = nil }
@@ -182,7 +199,7 @@ enum ScreenGrabber {
             throw HandsError.message("That window has closed.")
         }
         let filter = SCContentFilter(desktopIndependentWindow: w)
-        let image = try await grab(filter, size: w.frame.size, maxLongEdge: maxLongEdge, cursor: false)
+        let image = try await grab(filter, size: w.frame.size, maxLongEdge: maxLongEdge, cursor: false, full: full)
         filterLock.withLock {
             if filters.count >= 24 { filters.removeAll() }
             filters[id] = filter
@@ -225,8 +242,8 @@ enum ScreenGrabber {
         return Double(changed) / Double(n * n)
     }
 
-    private static func grab(_ filter: SCContentFilter, size: CGSize, maxLongEdge: CGFloat, cursor: Bool, attempts: Int = 3) async throws -> CGImage {
-        let scale = min(maxLongEdge / max(size.width, size.height), 2)
+    private static func grab(_ filter: SCContentFilter, size: CGSize, maxLongEdge: CGFloat, cursor: Bool, attempts: Int = 3, full: Bool = false) async throws -> CGImage {
+        let scale = full ? min(maxLongEdge / max(size.width, size.height), 2) : scale(for: size, maxLongEdge: maxLongEdge)
         let config = SCStreamConfiguration()
         config.width = max(1, Int((size.width * scale).rounded()))
         config.height = max(1, Int((size.height * scale).rounded()))
