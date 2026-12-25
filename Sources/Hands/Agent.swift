@@ -244,6 +244,7 @@ final class Agent: ObservableObject, Identifiable {
                 try Task.checkCancellation()
                 phase = step == 0 ? .thinking : .working
                 if step == 0 { status = "Thinking" }
+                cursor.think(true)
 
                 let window: WindowInfo?, shot: Shot, items: [AXItem], reply: Reply
                 var early: EarlyRunner?
@@ -670,6 +671,14 @@ final class AgentCursor {
     private var glideStart: CFTimeInterval = 0
     private var glideTime: CFTimeInterval = 0
     private var velocity: CGPoint = .zero   // points per second, for the lean
+    // Speed kept from a glide that was redirected part-way, so the new path leaves at the pace
+    // the pointer already had instead of stopping and starting again. Zero for a move from rest.
+    private var carry: CGPoint = .zero
+    // Places on screen the card must not cover (Cocoa global), such as the thing being marked.
+    private var avoidRects: [CGRect] = []
+    private var thinking = false
+    /// The system's Reduce Motion setting: glides go straight and quicker, and nothing idles.
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var hideWork: DispatchWorkItem?
     private let size = CGSize(width: 680, height: 520)
     private let tip = CGPoint(x: 340, y: 260)   // where the tip sits inside the panel (room for the card above or below)
@@ -834,16 +843,55 @@ final class AgentCursor {
             card.alphaValue = 0
             NSAnimationContext.runAnimationGroup { $0.duration = 0.22; card.animator().alphaValue = 1 }
         }
+        // A new size can make the card reach something it was told to keep clear, so choose its side again.
+        if !avoidRects.isEmpty, position != nil { place() }
         applyCard()
         startTimer()
+    }
+
+    /// Keeps the card off these places (global CoreGraphics rects, top-left origin, as `move(to:)` takes),
+    /// such as the thing being circled, so the status never hides what it is about. Pass an empty
+    /// array to go back to the usual below-right spot. Cleared when the pointer hides.
+    func avoid(_ rects: [CGRect]) {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        // A little margin, because a mark's stroke and glow sit just outside its rect.
+        avoidRects = rects.filter { !$0.isNull && !$0.isInfinite }.map {
+            CGRect(x: $0.minX, y: primaryHeight - $0.maxY, width: $0.width, height: $0.height).insetBy(dx: -6, dy: -6)
+        }
+        if position != nil { place() }
+    }
+
+    /// A quiet sign that the agent is thinking: the badge (or the bare arrow) breathes slowly.
+    /// Core Animation runs it, so it costs no display link; the next move, tap or hide ends it.
+    func think(_ on: Bool) {
+        let layer: CALayer? = identity == nil ? arrow : badge.layer
+        guard on else {
+            if thinking { thinking = false; layer?.removeAnimation(forKey: "think") }
+            return
+        }
+        guard !thinking, position != nil, !reduceMotion else { return }
+        thinking = true
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = 1
+        breathe.toValue = 0.5
+        breathe.duration = 1.2
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer?.add(breathe, forKey: "think")
+    }
+
+    /// The card's corner inside the panel for a given side of the pointer.
+    private func cardOrigin(left: Bool, above: Bool, size s: CGSize) -> CGPoint {
+        CGPoint(x: left ? tip.x - 14 - s.width : tip.x + (identity == nil ? 18 : 38),
+                y: above ? tip.y + 16 : tip.y - 22 - s.height)
     }
 
     /// Places the card and its contents for the card's current (easing) size.
     private func applyCard() {
         let w = cardSize.width, h = cardSize.height
         let pad: CGFloat = 12
-        let x = cardOnLeft ? tip.x - 14 - w : tip.x + (identity == nil ? 18 : 38)
-        card.frame = NSRect(x: x, y: cardAbove ? tip.y + 16 : tip.y - 22 - h, width: w, height: h)
+        card.frame = NSRect(origin: cardOrigin(left: cardOnLeft, above: cardAbove, size: cardSize), size: cardSize)
         cardBlur?.frame = NSRect(x: 0, y: 0, width: w, height: h)
         cardSheen?.frame = NSRect(x: 0, y: 0, width: w, height: h)
         bodyText.frame.origin = CGPoint(x: pad, y: h - pad - cardHeader - bodyText.frame.height + 3)
@@ -855,6 +903,7 @@ final class AgentCursor {
     /// so the pointer draws the mark as it appears.
     func trace(_ points: [CGPoint], duration: Double, ink: ((Double) -> Void)? = nil) {
         guard points.count > 1, position != nil else { ink?(1); return }
+        think(false)
         finishInk()
         traceInk = ink
         ink?(0)
@@ -893,6 +942,8 @@ final class AgentCursor {
         hideWork?.cancel()
         position = p
         goal = p
+        velocity = .zero   // a fresh pointer starts at rest, whatever it was doing when it last hid
+        carry = .zero
         place()
         panel.alphaValue = 0
         if !Config.noOverlay { panel.orderFrontRegardless() }
@@ -910,6 +961,7 @@ final class AgentCursor {
     func move(to cgPoint: CGPoint) {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let target = CGPoint(x: cgPoint.x, y: primaryHeight - cgPoint.y)
+        think(false)
         hideWork?.cancel()   // a new move means the agent is still here; an earlier reply's timer mustn't hide it
         if position != nil, tracePts.isEmpty, hypot(target.x - goal.x, target.y - goal.y) < 1 { return }
         tracePts = []
@@ -934,15 +986,37 @@ final class AgentCursor {
     /// Plans the glide to `goal` the way people move a mouse: a slight arc rather than a ruler line,
     /// a duration that grows with distance but less than in proportion (Fitts's law), and
     /// minimum-jerk timing, so it eases out of rest, travels, and settles without a bump.
+    /// A pointer that is already moving keeps its speed into the new path (see `carry`).
     private func beginGlide() {
         guard let p = position else { return }
         let dx = goal.x - p.x, dy = goal.y - p.y
         let dist = hypot(dx, dy)
+        let now = CACurrentMediaTime()
+        let calm = reduceMotion
+        var time: Double = dist < 2 ? 0 : min(0.85, max(0.24, 0.16 + 0.1 * log2(1 + dist / 18))) * Config.pointerGlide
+        if calm { time *= 0.5 }   // Reduce Motion: get there quicker, with less travel to watch
+        carry = .zero
+        // Redirected while still moving (the display link ran a frame ago and measured a real speed):
+        // leave at that speed, so there is no stop-start at the turn.
+        if !calm, time > 0, hypot(velocity.x, velocity.y) > 60, link?.isPaused == false, now - lastTick < 0.1 {
+            let ux = dx / dist, uy = dy / dist
+            let forward = max(0, velocity.x * ux + velocity.y * uy)
+            // Already heading for the goal: don't take longer than this speed needs, or the pointer
+            // would run past and come back (2.5 x distance / speed is the longest time with no overshoot).
+            if forward > 0 { time = min(time, max(0.12, Double(2.5 * dist / forward))) }
+            // Speed that isn't toward the goal swings the path wide before it turns (about a fifth of
+            // speed x time at most). Keep that swing under 120 pt, as a hand brakes hard to reverse.
+            var sx = velocity.x - forward * ux, sy = velocity.y - forward * uy
+            let side = hypot(sx, sy), most = CGFloat(120 / (0.1975 * time))
+            if side > most { sx *= most / side; sy *= most / side }
+            carry = CGPoint(x: forward * ux + sx, y: forward * uy + sy)
+        }
         from = p
-        glideStart = CACurrentMediaTime()
-        glideTime = dist < 2 ? 0 : min(0.85, max(0.24, 0.16 + 0.1 * log2(1 + dist / 18))) * Config.pointerGlide
+        glideStart = now
+        glideTime = time
         // Bow the path a little to one side, as a wrist pivoting would; more on longer moves, capped.
-        let bow = min(dist * 0.12, 48) * (dx >= 0 ? 1 : -1)
+        // Only from rest: a redirected glide already curves as it turns, and Reduce Motion goes straight.
+        let bow = carry != .zero || calm ? 0 : min(dist * 0.12, 48) * (dx >= 0 ? 1 : -1)
         let nx = -dy / max(dist, 1), ny = dx / max(dist, 1)
         bend = CGPoint(x: p.x + dx / 2 + nx * bow, y: p.y + dy / 2 + ny * bow)
     }
@@ -965,23 +1039,42 @@ final class AgentCursor {
         }
     }
 
-    /// A small press at the current spot.
+    /// A small press at the current spot: down quickly, then let go on a soft spring.
     func tap() {
-        let squeeze = CABasicAnimation(keyPath: "transform.scale")
-        squeeze.fromValue = 1
-        squeeze.toValue = 0.82
-        squeeze.duration = 0.09
-        squeeze.autoreverses = true
-        squeeze.isAdditive = false
-        arrow.add(squeeze, forKey: "tap")
+        think(false)
+        let rest: CGFloat = grabbing ? 0.86 : 1     // press from the size it has now, so a held pointer doesn't pop
+        let down = rest * 0.88
+        let press = CABasicAnimation(keyPath: "transform.scale")
+        press.fromValue = rest
+        press.toValue = down
+        press.duration = 0.07
+        press.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        press.fillMode = .forwards
+        // Slightly under-damped: it comes back a touch past full size (under 2%) and settles.
+        let release = CASpringAnimation(keyPath: "transform.scale")
+        release.fromValue = down
+        release.toValue = rest
+        release.mass = 1
+        release.stiffness = 420
+        release.damping = 24
+        release.beginTime = press.duration
+        release.duration = release.settlingDuration
+        let both = CAAnimationGroup()
+        both.animations = [press, release]
+        both.duration = press.duration + release.duration
+        arrow.add(both, forKey: "tap")
     }
 
     func hide() {
         hideWork?.cancel()
+        think(false)
         link?.invalidate()
         link = nil
         tracePts = []
         finishInk()
+        avoidRects = []   // what it was keeping clear belongs to the job that just ended
+        velocity = .zero
+        carry = .zero
         guard position != nil else { return }
         position = nil
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; panel.animator().alphaValue = 0 },
@@ -1013,8 +1106,16 @@ final class AgentCursor {
             let u = glideTime <= 0 ? 1 : min(1, (now - glideStart) / glideTime)
             let e = u * u * u * (10 - 15 * u + 6 * u * u)         // minimum-jerk easing
             let k = 1 - e
-            let next = u >= 1 ? goal : CGPoint(x: k * k * from.x + 2 * k * e * bend.x + e * e * goal.x,
+            var next = u >= 1 ? goal : CGPoint(x: k * k * from.x + 2 * k * e * bend.x + e * e * goal.x,
                                                 y: k * k * from.y + 2 * k * e * bend.y + e * e * goal.y)
+            if u < 1, carry != .zero {
+                // The minimum-jerk term for a start that is already moving: it leaves at the carried
+                // speed and fades to nothing, with no speed or acceleration left, by the end.
+                let u3: Double = u * u * u
+                let h = CGFloat(glideTime * (u - u3 * (6 - 8 * u + 3 * u * u)))   // u - 6u³ + 8u⁴ - 3u⁵
+                next.x += carry.x * h
+                next.y += carry.y * h
+            }
             velocity = CGPoint(x: (next.x - p.x) / dt, y: (next.y - p.y) / dt)
             p = next
             position = p
@@ -1062,13 +1163,25 @@ final class AgentCursor {
         guard let p = position else { return }
         // Keep the card on screen: put it on the left of the pointer near the right edge.
         let screen = NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main
-        let left = (screen?.visibleFrame.maxX ?? .greatestFiniteMagnitude) - p.x < 300
-        if left != cardOnLeft {
-            cardOnLeft = left
-            if !card.isHidden { applyCard() }
+        var left = (screen?.visibleFrame.maxX ?? .greatestFiniteMagnitude) - p.x < 300
+        var above = p.y - (screen?.visibleFrame.minY ?? -.greatestFiniteMagnitude) < max(card.frame.height, 60) + 40
+        // With places to keep clear, take the first side that is on screen and off all of them:
+        // below-right, below-left, above-right, above-left. The side in use is tried first while the
+        // card is showing, so it doesn't hop about as the pointer moves. None free: the edge rule above.
+        if !avoidRects.isEmpty, let room = screen?.visibleFrame.insetBy(dx: 6, dy: 6) {
+            // The larger of the size it has and the size it is easing to, so the answer holds as it grows.
+            let s = CGSize(width: max(cardSize.width, cardTarget.width, 120), height: max(cardSize.height, cardTarget.height, 40))
+            let free = { (l: Bool, a: Bool) -> Bool in
+                let o = self.cardOrigin(left: l, above: a, size: s)
+                let r = CGRect(x: p.x - self.tip.x + o.x, y: p.y - self.tip.y + o.y, width: s.width, height: s.height)
+                return room.contains(r) && !self.avoidRects.contains { $0.intersects(r) }
+            }
+            var sides: [(Bool, Bool)] = [(false, false), (true, false), (false, true), (true, true)]
+            if !card.isHidden { sides.insert((cardOnLeft, cardAbove), at: 0) }
+            if let pick = sides.first(where: { free($0.0, $0.1) }) { left = pick.0; above = pick.1 }
         }
-        let above = p.y - (screen?.visibleFrame.minY ?? -.greatestFiniteMagnitude) < max(card.frame.height, 60) + 40
-        if above != cardAbove {
+        if left != cardOnLeft || above != cardAbove {
+            cardOnLeft = left
             cardAbove = above
             if !card.isHidden { applyCard() }
         }
@@ -1082,9 +1195,14 @@ enum PointerShape {
     /// smaller than the system pointer so it never hides what it points at. Top-left-origin points.
     static let outline: [CGPoint] = [(2, 2), (19.5, 8.2), (11.4, 11.4), (8.2, 19.5)].map { CGPoint(x: $0.0, y: $0.1) }
     /// Corner rounding per point: a fine tip, round wings, a soft notch.
-    static let radii: [CGFloat] = [1.5, 2.4, 2.5, 2.4]
-    /// The pointer's box; the tip is at (2, 2) from its top-left.
+    static let radii: [CGFloat] = [0.8, 2.4, 2.5, 2.4]
+    /// The pointer's box; the outline's tip corner is at (2, 2) from its top-left.
     static let size = CGSize(width: 22, height: 22)
+    /// Where the drawn tip actually is, from the top-left. Rounding pulls the apex back from the corner
+    /// along the diagonal by radius x (1 / sin(half the tip angle) - 1) = 0.8 x 1.32 = 1.06 pt (the tip
+    /// angle is 51 degrees), and the white outline puts half its 1.5 pt width back: 1.06 - 0.75 = 0.31 pt,
+    /// which is 0.22 pt on each axis. Anchoring here makes the visible tip land on the target.
+    static let apex = CGPoint(x: 2.22, y: 2.22)
 
     /// The outline as a path with rounded corners. `flipped` false gives bottom-left-origin layer coordinates.
     static func path(flipped: Bool, height: CGFloat? = nil) -> CGPath {
@@ -1117,8 +1235,8 @@ enum PointerShape {
         let shape = CAShapeLayer()
         shape.path = path(flipped: false)
         style(shape, color: color, shadowDown: -1.2)
-        // Lean and press around the tip.
-        shape.anchorPoint = CGPoint(x: 2 / size.width, y: (size.height - 2) / size.height)
+        // Lean and press around the visible tip, which is also the point placed on the target.
+        shape.anchorPoint = CGPoint(x: apex.x / size.width, y: (size.height - apex.y) / size.height)
         return shape
     }
 }

@@ -4,7 +4,7 @@ import Vision
 
 /// One step Claude asked Hands to perform. Coordinates are screenshot pixels.
 struct Action: Codable {
-    var type: String          // click | double_click | right_click | type | set_value | key | menu | scroll | open_app | use_window | wait
+    var type: String          // click | double_click | right_click | hover | type | set_value | key | menu | scroll | open_app | use_window | wait
     var element: Int?         // accessibility element id, preferred over x/y
     var x: Double?
     var y: Double?
@@ -230,6 +230,13 @@ enum ActionRunner {
         var dragEnd = dragTarget(of: action, in: ctx)
         let name = item.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
 
+        // A hover that needs the real pointer isn't worth taking it for, so say no before anything waits for the user.
+        if action.type == "hover" {
+            guard point != nil else { throw HandsError.message("I didn't know where to hover. Give an element or x,y.") }
+            if needsHID(ctx) {
+                throw HandsError.message("Hover isn't possible here: iPhone Mirroring and Open and Save panels only follow the real pointer, and I don't move it just to hover.")
+            }
+        }
         if !dryRun, let done = try await FilePanel.perform(action, item: item, at: point, name: name, ctx: ctx) { return done }
         // Mirroring and file panels need the real pointer, so never take it while the user is at their Mac.
         if !dryRun, action.type != "wait", needsHID(ctx) { try await UserInput.waitUntilAway() }
@@ -308,6 +315,14 @@ enum ActionRunner {
             }
             let dest = action.to.flatMap { id in effectiveCtx.items.first { $0.id == id } }.map { "\"\($0.title.isEmpty ? $0.role : $0.title)\"" } ?? "a spot"
             return "dragged \(name) to \(dest)"
+        case "hover":
+            guard let point else { throw HandsError.message("I didn't know where to hover. Give an element or x,y.") }
+            // Arrive from a few points away, as a pointer does: a view only notices a pointer that moves onto it.
+            hover(CGPoint(x: point.x - 4, y: point.y - 3), ctx: effectiveCtx)
+            hover(point, ctx: effectiveCtx)
+            // Tooltips, menus and highlights that open on hover need a moment to show before the next look.
+            try await Task.sleep(nanoseconds: 250_000_000)
+            return "hovered over \(name) (sent to that app only, so an app that only follows the real pointer may ignore it; look to check)"
         case "double_click":
             guard let point else { throw HandsError.message("I didn't know where to double-click.") }
             if action.confirmed != true, let blocked = await dangerousClickLabel(item: item, at: point, ctx: effectiveCtx) {
@@ -469,8 +484,53 @@ enum ActionRunner {
             return "chose \(hit.title) from the menu"
         }
         if let done = windowCommand(hit.title, ctx: ctx) { return done }
+        if Config.backgroundKeyWindow, let done = try pressPrimed(hit, ctx: ctx) { return done }
         let app = NSRunningApplication(processIdentifier: ctx.pid)?.localizedName ?? "the app"
         throw HandsError.message("\(hit.title) is greyed out while \(app) is in the background (it needs the app in front), so I didn't do it. Use a button in the window, or ask the user to bring \(app) forward.")
+    }
+
+    /// A command that is greyed out only because the app is in the background: tell the app (and nothing
+    /// else) that the agent's window is its active one, and if the command is offered now, choose it, then
+    /// put the app back as it was. Nil when that didn't make the command available, so the caller reports
+    /// it as not done. Only with `Config.backgroundKeyWindow` on.
+    private static func pressPrimed(_ hit: MenuHit, ctx: ActionContext) throws -> String? {
+        guard let id = ctx.windowID, NSRunningApplication(processIdentifier: ctx.pid)?.isActive != true else { return nil }
+        let front = NSWorkspace.shared.frontmostApplication, began = CFAbsoluteTimeGetCurrent()
+        _ = UserInput.idle   // start watching the user, so a switch of apps they make themselves isn't blamed on this
+        let previous = AXSnapshot.focusedWindow(pid: ctx.pid).flatMap { AXSnapshot.cgWindowID(of: $0) }
+        guard let primed = KeyWindowPrimer.makeKey(pid: ctx.pid, windowID: id, previous: previous, activate: true,
+                                                   isKey: { inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) }) else { return nil }
+        defer {
+            KeyWindowPrimer.handBack(primed)
+            _ = userKeptFront(front, since: began, target: ctx.pid)
+        }
+        guard userKeptFront(front, since: began, target: ctx.pid) else { return nil }
+        // Apps work out which commands apply a moment after their active window changes.
+        for _ in 0..<6 where !hit.enabled { usleep(60_000) }
+        guard hit.enabled else { return nil }
+        guard AXUIElementPerformAction(hit.element, kAXPressAction as CFString) == .success else {
+            throw HandsError.message("\(hit.title) didn't respond.")
+        }
+        // Let the command start before the app is told it is in the background again.
+        usleep(150_000)
+        return "chose \(hit.title) from the menu"
+    }
+
+    /// The safety net for the key-window primer: the app the user is in must still be the one in front.
+    /// If it changed with no touch from the user, the primer did it: give their app back at once and stop
+    /// using the primer until Hands restarts. False means don't go on.
+    private static func userKeptFront(_ front: NSRunningApplication?, since began: CFAbsoluteTime, target: pid_t) -> Bool {
+        let now = NSWorkspace.shared.frontmostApplication
+        if now?.processIdentifier == front?.processIdentifier { return true }
+        // They switched apps themselves in that moment: nothing to undo.
+        if UserInput.cameBack(since: began) { return true }
+        KeyWindowPrimer.distrusted = true
+        NSLog("Hands: the key-window primer changed the front app, so it is switched off until Hands restarts")
+        if let front, now?.processIdentifier == target {
+            bringToFront(front)
+            UserInput.waitForFocus(front.processIdentifier)
+        }
+        return false
     }
 
     /// Close, minimise, zoom and full screen, done with the window's own controls, which work in the background.
@@ -653,7 +713,8 @@ enum ActionRunner {
             // The app's focused field may be in another of its windows; only use it when it's in ours.
             let focused = AXSnapshot.focusedElement(pid: ctx.pid)
             if let focused, inTargetWindow(AXSnapshot.windowFrame(of: focused), ctx) { target = focused }
-            else { throw HandsError.message("The text box in that window isn't focused, so typing could land in another window. Give an element to type into.") }
+            // With the primer on, the window can be made the app's key window first; the check is repeated below.
+            else if !Config.backgroundKeyWindow { throw HandsError.message(unfocusedNote) }
         }
         if let target {
             if isSecure(target) { throw HandsError.message("That's a password field. Please type it yourself.") }
@@ -673,6 +734,13 @@ enum ActionRunner {
                AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, text as CFString) == .success, applied() { return "typed \"\(text.prefix(60))\"" }
         }
         try withKeyboard(ctx, focusing: target) {
+            if target == nil {
+                // No field was given, and the window has only just been made its app's key window: the keys go
+                // to whatever has the cursor there, so be sure something in this window does, and what it is.
+                guard let focused = AXSnapshot.focusedElement(pid: ctx.pid),
+                      inTargetWindow(AXSnapshot.windowFrame(of: focused), ctx) else { throw HandsError.message(unfocusedNote) }
+                if isSecure(focused) { throw HandsError.message("That's a password field. Please type it yourself.") }
+            }
             let utf16 = Array(text.utf16)
             var index = 0
             while index < utf16.count {
@@ -688,6 +756,8 @@ enum ActionRunner {
         }
         return "typed \"\(text.prefix(60))\""
     }
+
+    private static let unfocusedNote = "The text box in that window isn't focused, so typing could land in another window. Give an element to type into."
 
     /// Replaces a field's whole contents. Native fields take a new value directly; web editors
     /// get their text selected through accessibility, deleted, and the new text typed paragraph by paragraph.
@@ -720,12 +790,30 @@ enum ActionRunner {
     /// Keystrokes go to an app's main window. If the agent's window isn't it, quietly make it the main
     /// window (the app stays behind the user's work, nothing comes forward), send the keys to that app
     /// alone, then hand the main window back. Refuses if the keys could land anywhere else.
+    /// With `Config.backgroundKeyWindow` on, the window is first made the app's key window without being
+    /// raised (see `KeyWindowPrimer`), which also works for a window on this desktop; if that isn't
+    /// available or doesn't take, everything below is as it was.
     static func withKeyboard(_ ctx: ActionContext, focusing target: AXUIElement?, _ body: () throws -> Void) throws {
         var restore: AXUIElement?
-        let mismatch = !inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx)
+        var primed: KeyWindowPrimer.Primed?
+        var mismatch = !inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx)
         // Never move focus inside the app the user is working in: that would change their screen.
         if mismatch, NSRunningApplication(processIdentifier: ctx.pid)?.isActive == true {
             throw HandsError.message("You're using that app in another window right now, so I'll wait rather than take its focus.")
+        }
+        let front = NSWorkspace.shared.frontmostApplication, began = CFAbsoluteTimeGetCurrent()
+        if mismatch, Config.backgroundKeyWindow, let id = ctx.windowID {
+            _ = UserInput.idle   // start watching the user, so a switch of apps they make themselves isn't blamed on this
+            let previous = AXSnapshot.focusedWindow(pid: ctx.pid).flatMap { AXSnapshot.cgWindowID(of: $0) }
+            primed = KeyWindowPrimer.makeKey(pid: ctx.pid, windowID: id, previous: previous,
+                                             isKey: { inTargetWindow(AXSnapshot.focusedWindowFrame(pid: ctx.pid), ctx) })
+            if let p = primed {
+                guard userKeptFront(front, since: began, target: ctx.pid) else {
+                    KeyWindowPrimer.handBack(p)
+                    throw HandsError.message("Making that window active in the background disturbed the app in front, so I put it back and didn't type.")
+                }
+                mismatch = false
+            }
         }
         // Making a window its app's main window also brings it forward, so only do it where the user
         // can't see it happen: when the agent's window is on another desktop.
@@ -749,6 +837,12 @@ enum ActionRunner {
                 usleep(150_000)
                 AXUIElementSetAttributeValue(restore, kAXMainAttribute as CFString, kCFBooleanTrue)
                 AXUIElementSetAttributeValue(restore, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            if let primed {
+                // The keys are still waiting in the app's queue: let it read them before its key window changes back.
+                usleep(200_000)
+                KeyWindowPrimer.handBack(primed)
+                _ = userKeptFront(front, since: began, target: ctx.pid)
             }
         }
         if let target { AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(80_000) }
@@ -1373,6 +1467,153 @@ enum ActionRunner {
             return try await NSWorkspace.shared.openApplication(at: url, configuration: config)
         }
         throw HandsError.message("I couldn't find an app called \(name).")
+    }
+}
+
+/// Makes a window its app's key window (the one its keystrokes go to) without raising it, activating the
+/// app or switching desktops, by sending that app alone the records the window server sends when a window
+/// is clicked. This is what yabai does to focus a window without raising it (`window_manager_make_key_window`),
+/// minus its `_SLPSSetFrontProcessWithOptions` call: that one makes the app the front app and slides the
+/// screen to its desktop, so it is never looked up or called here. Nothing is sent to the user's own app,
+/// and the window server's idea of which app is in front doesn't change, so their keys keep going to them.
+/// The calls are private, so each is looked up when first needed; if one is missing, `makeKey` returns nil
+/// and the caller does what it did before.
+@MainActor
+enum KeyWindowPrimer {
+    /// What was changed, so it can be put back.
+    struct Primed {
+        let pid: pid_t
+        fileprivate let psn: [UInt32]
+        let window: CGWindowID
+        let previous: CGWindowID?
+        /// The app was also told it is active (it isn't, as far as macOS and the user are concerned).
+        let activated: Bool
+    }
+
+    /// Set when the front app changed under the primer: it isn't used again until Hands restarts.
+    static var distrusted = false
+
+    private typealias PostRecord = @convention(c) (UnsafeRawPointer, UnsafePointer<UInt8>) -> Int32
+    private typealias PSNForPID = @convention(c) (pid_t, UnsafeMutableRawPointer) -> Int32
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias WindowOwner = @convention(c) (Int32, UInt32, UnsafeMutablePointer<Int32>) -> Int32
+    private typealias ConnectionPSN = @convention(c) (Int32, UnsafeMutableRawPointer) -> Int32
+
+    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
+        // SkyLight is the window server's client library; opening it by path makes its symbols findable.
+        _ = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_GLOBAL)
+        guard let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }   // RTLD_DEFAULT
+        return unsafeBitCast(found, to: type)
+    }
+
+    private static let post = symbol("SLPSPostEventRecordTo", as: PostRecord.self)
+    private static let psnForPID = symbol("GetProcessForPID", as: PSNForPID.self)
+    private static let mainConnection = symbol("SLSMainConnectionID", as: MainConnection.self)
+    private static let windowOwner = symbol("SLSGetWindowOwner", as: WindowOwner.self)
+    private static let connectionPSN = symbol("SLSGetConnectionPSN", as: ConnectionPSN.self)
+
+    /// Whether this macOS still has the calls the primer needs.
+    static var available: Bool {
+        post != nil && (psnForPID != nil || (mainConnection != nil && windowOwner != nil && connectionPSN != nil))
+    }
+
+    /// The app's process serial number (two 32-bit halves), which the window server addresses apps by.
+    private static func serial(pid: pid_t, windowID: CGWindowID) -> [UInt32]? {
+        var psn: [UInt32] = [0, 0]
+        if let ask = psnForPID, psn.withUnsafeMutableBytes({ ask(pid, $0.baseAddress!) }) == 0, psn != [0, 0] { return psn }
+        // The older call is deprecated; the window server can also say who owns the window.
+        if let main = mainConnection, let ownerOf = windowOwner, let serialOf = connectionPSN {
+            var owner: Int32 = 0
+            if ownerOf(main(), windowID, &owner) == 0, owner != 0,
+               psn.withUnsafeMutableBytes({ serialOf(owner, $0.baseAddress!) }) == 0, psn != [0, 0] { return psn }
+        }
+        return nil
+    }
+
+    /// One event record, laid out as yabai, alt-tab and Cua's driver send it: its length at 0x04, the event type
+    /// at 0x08 and the window at 0x3c. Types 1 and 2 are the press and release of a click that only makes the
+    /// window key (0x3a = 0x10), placed far off any screen so no control can take it for a click. Type 13 tells
+    /// the app that this window became active (0x8a = 1) or stopped being active (0x8a = 2).
+    private static func record(_ type: UInt8, window: CGWindowID, state: UInt8 = 0) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 0x100)   // 0xf8 used; newer window servers read a little past it
+        func put<T>(_ value: T, at offset: Int) {
+            withUnsafeBytes(of: value) { for (i, byte) in $0.enumerated() { bytes[offset + i] = byte } }
+        }
+        bytes[0x04] = 0xf8
+        bytes[0x08] = type
+        put(window.littleEndian, at: 0x3c)
+        if type == 0x0d {
+            bytes[0x8a] = state
+        } else {
+            bytes[0x3a] = 0x10
+            let far = Double(-1_000_000).bitPattern.littleEndian
+            for offset in [0x10, 0x18, 0x20, 0x28] { put(far, at: offset) }
+        }
+        return bytes
+    }
+
+    @discardableResult private static func send(_ bytes: [UInt8], to psn: [UInt32]) -> Bool {
+        guard let post = post else { return false }
+        let result: Int32 = psn.withUnsafeBytes { serial in
+            bytes.withUnsafeBufferPointer { post(serial.baseAddress!, $0.baseAddress!) }
+        }
+        return result == 0
+    }
+
+    /// The press and release that make `window` key.
+    @discardableResult private static func click(_ window: CGWindowID, _ psn: [UInt32]) -> Bool {
+        send(record(0x01, window: window), to: psn) && send(record(0x02, window: window), to: psn)
+    }
+
+    /// Makes `windowID` the key window of app `pid`. `previous` is the app's key window now, to hand back to;
+    /// `isKey` says whether the app reports the window as its focused one. Tries the least first: the click
+    /// records alone, then, if the app doesn't follow, also telling the app that the window became active,
+    /// which is what an app that is in the background needs to hear before it moves its key window.
+    /// `activate` asks for that from the start (menus only offer window commands to an app that thinks it is active).
+    /// Returns nil, with everything put back, if the window didn't become key.
+    static func makeKey(pid: pid_t, windowID: CGWindowID, previous: CGWindowID?, activate: Bool = false, isKey: () -> Bool) -> Primed? {
+        guard !distrusted, available, let psn = serial(pid: pid, windowID: windowID) else { return nil }
+        func settled(within ms: Int) -> Bool {
+            for _ in 0..<max(1, ms / 30) { usleep(30_000); if isKey() { return true } }
+            return false
+        }
+        if !activate {
+            guard click(windowID, psn) else { return nil }
+            if settled(within: 150) { return Primed(pid: pid, psn: psn, window: windowID, previous: previous, activated: false) }
+        }
+        if let previous, previous != windowID {
+            send(record(0x0d, window: previous, state: 2), to: psn)
+            // Some apps are confused when both arrive at once (yabai waits the same 40 ms).
+            usleep(40_000)
+        }
+        guard send(record(0x0d, window: windowID, state: 1), to: psn) else { return nil }
+        usleep(40_000)
+        click(windowID, psn)
+        let primed = Primed(pid: pid, psn: psn, window: windowID, previous: previous, activated: true)
+        if settled(within: 360) { return primed }
+        handBack(primed)
+        return nil
+    }
+
+    /// Puts the app back: no longer told it is active, and its earlier key window key again.
+    static func handBack(_ p: Primed) {
+        // If the user has switched to that app themselves meanwhile, it really is active now: leave it be.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier != p.pid else { return }
+        let back = p.previous.flatMap { $0 != p.window && Windows.find($0) != nil ? $0 : nil }
+        guard p.activated else {
+            if let back { click(back, p.psn) }
+            return
+        }
+        send(record(0x0d, window: p.window, state: 2), to: p.psn)
+        guard let back else { return }
+        // The same way round as coming: the earlier window becomes active and key, then the app is told it is
+        // in the background again, which it has been all along.
+        usleep(40_000)
+        send(record(0x0d, window: back, state: 1), to: p.psn)
+        usleep(40_000)
+        click(back, p.psn)
+        usleep(60_000)
+        send(record(0x0d, window: back, state: 2), to: p.psn)
     }
 }
 

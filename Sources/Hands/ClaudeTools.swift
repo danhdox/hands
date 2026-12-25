@@ -349,6 +349,22 @@ final class ToolHost {
         return hits.first
     }
 
+    /// What an `expect` step is waiting for: text and fields before buttons, since a result is read, not pressed.
+    /// `role` "text" leaves the buttons out altogether. A number only counts whole: 5 is not in 25, nor 42 in 42.5.
+    static func expected(_ want: String, role: String?, in items: [AXItem]) -> AXItem? {
+        let reading: Set<String> = ["StaticText", "TextField", "TextArea", "Heading", "SearchField", "ComboBox"]
+        var pool = items
+        if let role, !role.isEmpty {
+            pool = role.lowercased() == "text" ? items.filter { reading.contains($0.role) } : items.filter { $0.role.lowercased() == role.lowercased() }
+        }
+        let start = want.first?.isNumber == true ? "(?<![0-9])(?<![0-9][.,])" : "", end = want.last?.isNumber == true ? "(?![0-9])(?![.,][0-9])" : ""
+        let pattern = start + NSRegularExpression.escapedPattern(for: want) + end
+        func whole(_ i: AXItem) -> Bool { i.title.lowercased() == want }
+        func within(_ i: AXItem) -> Bool { i.title.lowercased().range(of: pattern, options: .regularExpression) != nil }
+        return pool.first { reading.contains($0.role) && whole($0) } ?? pool.first { reading.contains($0.role) && within($0) }
+            ?? pool.first(where: whole) ?? pool.first(where: within)
+    }
+
     /// Gives an action that names its target by `label` the element it means. If the window has changed
     /// since the agent's last look (an app just opened, a sheet came up after the previous action), it
     /// reads the window again, for up to about a second. Ids the agent already holds keep their meaning.
@@ -438,7 +454,21 @@ final class ToolHost {
     }
 
     private func act(_ args: [String: Any]) async throws -> [String: Any] {
-        let raw = args["actions"] as? [[String: Any]] ?? []
+        // Saved Mac steps: replayed with no model, like iPhone flows. They name their targets by label, since ids and
+        // pixels belong to one look at one window size.
+        let given = args["actions"] as? [[String: Any]] ?? []
+        let vars = args["vars"] as? [String: Any] ?? [:]
+        var raw = (vars.isEmpty && args["save_flow"] == nil) ? given : try PhoneFlow.fill(given, vars: vars)
+        if let name = args["save_flow"] as? String {
+            _ = try PhoneFlow.url(name, dir: "mac-flows")
+            guard !given.isEmpty else { throw HandsError.message("Nothing to save: give the actions to record.") }
+            if let bad = given.first(where: { $0["element"] != nil || $0["x"] != nil || $0["to"] != nil || $0["x2"] != nil || $0["window"] != nil }) {
+                throw HandsError.message("A saved flow names its targets by label, so it still works next time. This step uses an element id, a point or a window id: \(bad["type"] as? String ?? "?"). Nothing was done.")
+            }
+        }
+        if let name = args["flow"] as? String { raw = try PhoneFlow.load(name, vars: vars, dir: "mac-flows") + raw }
+        let fast = args["fast"] as? Bool == true
+        var cut = false
         let actions = try JSONDecoder().decode([Action].self, from: JSONSerialization.data(withJSONObject: raw))
         guard !actions.isEmpty else { throw HandsError.message("No actions given.") }
         let dryRun = (args["dry_run"] as? Bool) ?? false
@@ -520,12 +550,14 @@ final class ToolHost {
             // The user pressed Esc twice while this batch ran: stop here.
             if seats[session]?.stopped == true {
                 notes.append(ToolHost.stoppedMessage)
+                cut = true
                 break
             }
             // Never allow a second blind click on a no-AX surface (e.g. iPhone Mirroring) without seeing the screen first.
             if !dryRun, (action.type == "click" || action.type == "double_click"),
                (ActionRunner.isContinuity(ctx.pid) || ctx.items.isEmpty), didBlindClick {
                 notes.append("Stopped before a second blind click — inspect the fresh screenshot first.")
+                cut = true
                 break
             }
             switch action.type {
@@ -548,7 +580,7 @@ final class ToolHost {
                 if !dryRun {
                     seats[current]?.hide?.cancel()
                     _ = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
-                                                        label: ActionFeedback.label(for: action, in: ctx))
+                                                        label: ActionFeedback.label(for: action, in: ctx), fast: fast)
                 }
                 let msg: String
                 if dryRun { msg = "DRY RUN: would \(action.type) \(action.text ?? "")" }
@@ -563,19 +595,28 @@ final class ToolHost {
                 let label = ((idx < raw.count ? raw[idx]["label"] as? String : nil) ?? action.text ?? "").trimmingCharacters(in: .whitespaces)
                 guard !label.isEmpty else { return await failure(at: action, "expect needs a label: the title or text to wait for.", shown: nil) }
                 if dryRun { notes.append("DRY RUN: would wait for \"\(label)\""); break }
-                let limit = max(0.3, min(15, (action.ms ?? 3000) / 1000)), end = Date().addingTimeInterval(limit), want = label.lowercased()
-                var seen: AXItem?
+                let limit = max(0.3, min(15, (action.ms ?? 3000) / 1000)), want = label.lowercased()
+                let role = (idx < raw.count ? raw[idx]["role"] as? String : nil)
+                // An app that is too slow to list its window hasn't shown that the text is missing. Give it
+                // longer, and if it still can't be read, say that instead of "didn't show up".
+                let end = Date().addingTimeInterval(limit), latest = Date().addingTimeInterval(limit + 20)
+                var seen: AXItem?, unread = false
                 repeat {
                     let w = ctx.windowID.flatMap { Windows.find($0) }
                     let now = AXSnapshot.collect(pid: ctx.pid, within: w?.frame ?? ctx.shot.bounds, window: w?.frame, windowID: w?.id, limit: 200)
-                    seen = now.first { $0.title.lowercased() == want } ?? now.first { $0.title.lowercased().contains(want) }
+                    unread = AXSnapshot.lastWasIncomplete
+                    seen = Self.expected(want, role: role, in: now)
                     if seen != nil || seats[session]?.stopped == true { break }
                     try await Task.sleep(nanoseconds: 200_000_000)
-                } while Date() < end
+                } while Date() < (unread ? latest : end)
+                if seen == nil, unread {
+                    return await failure(at: action, "Couldn't tell whether \"\(label)\" showed up: the app is too slow to list what's in its window. The actions after it were not run. Look at the window before repeating anything.", shown: nil)
+                }
                 guard let seen else {
                     return await failure(at: action, "\"\(label)\" didn't show up within \(String(format: "%g", limit)) s. The actions after it were not run.", shown: nil)
                 }
-                let msg = "saw \"\(seen.title.prefix(80))\""
+                // Name what was matched: a "5" key on screen all along is no sign that the answer is 5.
+                let msg = "saw \(seen.role) \"\(seen.title.prefix(80))\""
                 notes.append(msg)
                 pendingLogs.append(PendingLog(action: action, app: appName, windowID: ctx.windowID, point: nil, beforeShot: ctx.shot.url.path, result: msg, error: nil))
             case "use_window":
@@ -593,7 +634,7 @@ final class ToolHost {
                     shown = ActionRunner.target(of: action, in: ctx)
                 } else {
                     shown = try await ActionFeedback.before(action, ctx: ctx, cursor: cursor, color: color,
-                                                            label: ActionFeedback.label(for: action, in: ctx))
+                                                            label: ActionFeedback.label(for: action, in: ctx), fast: fast)
                 }
                 let t1 = Date()
                 do {
@@ -622,8 +663,12 @@ final class ToolHost {
                 }
             }
             if idx < actions.count - 1 {
-                try await Task.sleep(nanoseconds: 100_000_000)
+                try await Task.sleep(nanoseconds: fast ? 20_000_000 : 100_000_000)
             }
+        }
+        if !cut, !dryRun, let name = args["save_flow"] as? String {
+            try PhoneFlow.save(given, as: name, dir: "mac-flows")
+            notes.append("saved these steps as the flow \"\(name)\"")
         }
         scheduleCursorHide()
         if lookAfter {
@@ -702,6 +747,8 @@ final class ToolHost {
         // The agent's own pointer goes to each mark and draws it: it glides to where the pen starts,
         // then traces the stroke as it appears. A visible pointer makes it clear who is pointing at what.
         let visible = id == 0 || (Windows.find(id)?.onScreen ?? false)
+        // The pointer's card keeps off everything being marked in this call, not only the last mark.
+        s.cursor.avoid(resolved.filter { $0.kind != .note }.map(\.rect))
         for m in resolved {
             guard visible, m.kind != .note, let start = OverlayController.penStart(m) else { overlay.add(m); continue }
             overlay.prepare(near: start)   // window up while the pointer glides there, not when the pen lands
@@ -919,9 +966,10 @@ enum MCPBridge {
     static let actionSchema: [String: Any] = [
         "type": "object", "required": ["type"],
         "properties": [
-            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait", "expect", "select", "format"]],
+            "type": ["type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "set_value", "key", "menu", "scroll", "open_app", "use_window", "wait", "expect", "hover", "select", "format"]],
             "element": ["type": "integer", "description": "Element id from the latest hands_look or hands_act of this window"],
             "label": ["type": "string", "description": "Instead of element: the control's title as the element list shows it, e.g. \"Equals\". Works without a look first, and for a control that only appears after an earlier action in the same call"],
+            "role": ["type": "string", "description": "expect: only match this kind of element, e.g. \"text\" for a result. Use it when a button on screen has the same name, like Calculator's 5"],
             "x": ["type": "number", "description": "Screenshot pixels"], "y": ["type": "number"],
             "text": ["type": "string", "description": "Text for type/set_value, menu path like \"File > New\", or app name for open_app"],
             "keys": ["type": "string", "description": "Key combo like cmd+s, return, escape, page_down"],
@@ -961,6 +1009,10 @@ enum MCPBridge {
                              "properties": target.merging([
                                 "actions": ["type": "array", "items": actionSchema],
                                 "look_after": ["type": "boolean", "description": "Return a fresh screenshot and elements after actions finish (default true)."],
+                                "fast": ["type": "boolean", "description": "Don't wait for the pointer to settle or for typed text to be shown between actions. For long batches the user needn't follow step by step."],
+                                "save_flow": ["type": "string", "description": "Save these actions under this name if they all succeed, to replay later with no thinking. Every target must be a label (no element ids or x,y); start with open_app and include expect steps as checks. Use {{name}} in text for values that change."],
+                                "flow": ["type": "string", "description": "Replay the saved steps of this name, then any actions given. It stops at the first step that fails and returns the window."],
+                                "vars": ["type": "object", "description": "Values for {{name}} placeholders in the flow or actions."],
                                 "dry_run": ["type": "boolean", "description": "Validate window bounds, Accessibility trust, and forbidden-button guards without posting HID/AX events (default false)."],
                                 "resume": ["type": "boolean", "description": "Only after the user stopped all agents (Esc twice) and then told you to continue."],
                              ]) { a, _ in a }]],
@@ -1351,7 +1403,7 @@ enum CLIBridge {
     Usage:
       hands windows
       hands look [--window <id> | --app <name>] [--out <path>]
-      hands act  [--window <id> | --app <name>] [--dry-run] [--actions <json> | <json>]
+      hands act  [--window <id> | --app <name>] [--dry-run] [--fast] [--flow <name>] [--vars <json>] [--save-flow <name>] [--actions <json> | <json>]
       hands open-app <name>
       hands draw [--window <id> | --app <name>] [--marks <json> | <json>] [--say <text>] [--seconds <n>]
       hands say  <text> [--speak]
@@ -1435,15 +1487,22 @@ enum CLIBridge {
             if let x = parsed.values["x"].flatMap(Double.init), let y = parsed.values["y"].flatMap(Double.init) { toolArgs["x"] = x; toolArgs["y"] = y }
         case "act":
             tool = "act"
-            let rawJSON = parsed.values["actions"] ?? parsed.positional.first ?? readStdinIfPiped()
+            // A saved flow needs no actions of its own.
+            let rawJSON = parsed.values["actions"] ?? parsed.positional.first ?? (parsed.values["flow"] != nil ? "[]" : readStdinIfPiped())
             guard let rawJSON, !rawJSON.isEmpty else {
-                fail("Usage: hands act [--window <id> | --app <name>] '<actions-json>'", asJSON: asJSON)
+                fail("Usage: hands act [--window <id> | --app <name>] [--flow <name>] [--vars <json>] [--save-flow <name>] [--fast] '<actions-json>'", asJSON: asJSON)
             }
             guard let actions = decodeArrayOrSingle(rawJSON) else {
                 fail("Invalid actions JSON. Expected a JSON array (or single action object).", asJSON: asJSON)
             }
             toolArgs["actions"] = actions
             toolArgs["include_image"] = false
+            if let v = parsed.values["vars"] {
+                guard let vars = decodeArrayOrSingle(v)?.first else { fail("Invalid --vars JSON. Expected an object.", asJSON: asJSON) }
+                toolArgs["vars"] = vars
+            }
+            for (flag, key) in [("flow", "flow"), ("save-flow", "save_flow")] { if let v = parsed.values[flag] { toolArgs[key] = v } }
+            if parsed.flags.contains("fast") { toolArgs["fast"] = true }
             if parsed.flags.contains("dry-run") || parsed.flags.contains("dry_run") {
                 toolArgs["dry_run"] = true
             }
@@ -1518,7 +1577,7 @@ enum CLIBridge {
         var positional: [String] = []
     }
 
-    private static let boolFlags: Set<String> = ["json", "speak", "dry-run", "dry_run", "resume", "disconnect", "image"]
+    private static let boolFlags: Set<String> = ["json", "speak", "dry-run", "dry_run", "resume", "disconnect", "image", "fast"]
 
     private static func parseFlags(_ args: [String]) -> ParsedFlags {
         var out = ParsedFlags()

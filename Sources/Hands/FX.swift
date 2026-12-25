@@ -59,19 +59,22 @@ final class ActionFX {
     /// An expanding ring where a click landed (two for a double-click).
     func ring(at p: CGPoint, color: NSColor, count: Int = 1) {
         guard let (layer, b) = host(for: p) else { return }
+        // With Reduce Motion on, the ring appears at full size and only fades.
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         for i in 0..<count {
-            let r: CGFloat = 26
+            // Sized to the pointer: a bigger, slower ring read as heavier than the click it marks.
+            let r: CGFloat = 20
             let ring = CAShapeLayer()
             ring.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil)
             ring.position = local(p, b)
             ring.fillColor = color.withAlphaComponent(0.12).cgColor
             ring.strokeColor = color.cgColor
-            ring.lineWidth = 2.5
+            ring.lineWidth = 2
             ring.opacity = 0
             let d = Double(i) * 0.13
-            ring.add(anim("transform.scale", from: 0.25, to: 1, dur: 0.45, delay: d), forKey: "s")
-            ring.add(anim("opacity", from: 0.95, to: 0, dur: 0.45, delay: d, ease: .easeIn), forKey: "o")
-            add(ring, to: layer, life: 0.7 + d)
+            if !still { ring.add(anim("transform.scale", from: 0.25, to: 1, dur: 0.36, delay: d), forKey: "s") }
+            ring.add(anim("opacity", from: 0.95, to: 0, dur: 0.36, delay: d, ease: .easeIn), forKey: "o")
+            add(ring, to: layer, life: 0.6 + d)
         }
     }
 
@@ -173,8 +176,11 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 enum ActionFeedback {
     /// Moves the agent's pointer to where the action lands and shows the matching visual.
     /// Returns the visible point, if the target is on screen.
+    /// `fast` is for callers that would rather finish sooner than be easy to follow: the visuals
+    /// still show, but the action barely waits for them.
     @discardableResult
-    static func before(_ a: Action, ctx: ActionContext, cursor: AgentCursor, color: NSColor, label: String) async throws -> CGPoint? {
+    static func before(_ a: Action, ctx: ActionContext, cursor: AgentCursor, color: NSColor, label: String,
+                       fast: Bool = false) async throws -> CGPoint? {
         let visible = Windows.find(ctx.windowID ?? 0)?.onScreen ?? (ctx.windowID == nil)
         let frame = ctx.windowID.flatMap { Windows.find($0)?.frame }
         let textSpot = TextFormat.pointerSpot(a, ctx: ctx).flatMap { p in frame.map { $0.contains(p) } == false ? nil : p }
@@ -191,8 +197,12 @@ enum ActionFeedback {
             cursor.say(label)
         }
         // Let the pointer get there before the action lands, so people see where it acts
-        // instead of the result appearing first and the pointer arriving after (capped, to stay quick).
-        let wait = min(cursor.arrival, 0.6)
+        // instead of the result appearing first and the pointer arriving after. A glide can run to
+        // 0.85 s times the user's glide setting, so wait for all of it plus a moment to settle;
+        // the cap only guards against a long trace holding the action up.
+        let arrival = cursor.arrival
+        let wait = fast ? min(arrival, 0.12)
+                        : (arrival > 0 ? min(arrival + 0.04, 1.2 * max(1, Config.pointerGlide)) : 0)
         if wait > 0.03 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
         switch a.type {
         case "click", "right_click":
@@ -208,10 +218,11 @@ enum ActionFeedback {
         case "type", "set_value":
             // The text lands as the pointer finishes "typing" it, not before.
             cursor.typeOut(a.text ?? "")
-            try await Task.sleep(nanoseconds: UInt64(AgentCursor.typeOutTime(a.text ?? "") * 1_000_000_000))
+            let typing = AgentCursor.typeOutTime(a.text ?? "")
+            try await Task.sleep(nanoseconds: UInt64((fast ? min(typing, 0.15) : typing) * 1_000_000_000))
         case "select", "format":
             // Long enough to read "Selecting…" / "Making it bold" before it happens.
-            try await Task.sleep(nanoseconds: 300_000_000)
+            try await Task.sleep(nanoseconds: fast ? 50_000_000 : 300_000_000)
         case "scroll":
             ActionFX.shared.scroll(at: t, down: (a.dy ?? 3) >= 0, color: color)
         default: break   // keys and menus are named in the card; no extra chip by the badge

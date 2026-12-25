@@ -3,6 +3,8 @@ import QuartzCore
 
 /// Text that arrives a word at a time: each word rises a couple of points out of a soft blur as it
 /// fades in, staggered left to right, line by line. Changing the text lifts the old words away first.
+/// The blur is dropped (fade and rise stay) for long text and under Reduce Motion: a blur filter
+/// per word costs frames on a busy Mac.
 /// Used in the agent pointer's card so status lines and replies read as written, not pasted.
 final class RevealText: NSView {
     override var isFlipped: Bool { true }
@@ -46,6 +48,8 @@ final class RevealText: NSView {
         let total = duration ?? min(0.9, 0.18 + Double(count) * 0.035)
         let stagger = count > 1 ? max(0.012, (total - 0.3) / Double(count - 1)) : 0
         let rise = CAMediaTimingFunction(controlPoints: 0.2, 0.75, 0.15, 1)
+        // One blur filter per word is the expensive part: only for short text, and never under Reduce Motion.
+        let soft = rects.count <= 14 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var made: [CALayer] = []
         for (i, w) in rects.enumerated() {
             var s = w.word
@@ -64,7 +68,7 @@ final class RevealText: NSView {
             t.opacity = 1
             t.add(anim("opacity", from: 0, to: 1, dur: 0.32, delay: d, timing: rise), forKey: "in")
             t.add(anim("transform.translation.y", from: 4, to: 0, dur: 0.42, delay: d, timing: rise), forKey: "rise")
-            if let blur = CIFilter(name: "CIGaussianBlur") {
+            if soft, let blur = CIFilter(name: "CIGaussianBlur") {
                 blur.name = "blur"
                 blur.setValue(0, forKey: kCIInputRadiusKey)
                 t.filters = [blur]

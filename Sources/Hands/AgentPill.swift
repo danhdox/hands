@@ -12,6 +12,11 @@ final class AgentPill {
     private let panel: NSPanel
     private let host: NSHostingView<PillView>
     private var glows: [EdgeGlow] = []
+    /// Whether the pill should be on screen now. A fade-out that finishes after a newer update
+    /// checks this, so it can't hide a pill that is wanted again.
+    private var wanted = false
+    /// The agent the glow is coloured for; the glow breathes again when this changes.
+    private var glowAgent: ObjectIdentifier?
     var onStop: ((Agent) -> Void)?
 
     init() {
@@ -48,12 +53,28 @@ final class AgentPill {
 
     /// Shows the agents that are running (or hides everything when none are).
     func update(_ agents: [Agent]) {
-        model.agents = agents
         guard !agents.isEmpty else {
-            panel.orderOut(nil)
             glows.forEach { $0.hide() }
+            glowAgent = nil
+            guard wanted else { return }
+            wanted = false
+            // Fade out with the last agents still drawn (an emptied pill would fade as a blank
+            // capsule), and take no clicks meanwhile: their stop buttons no longer mean anything.
+            panel.ignoresMouseEvents = true
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                panel.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, !self.wanted else { return }
+                    self.panel.orderOut(nil)
+                    self.model.agents = []
+                }
+            })
             return
         }
+        model.agents = agents
         // Size to the content, centred under the menu bar of the screen with the mouse.
         let size = host.fittingSize
         let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
@@ -71,14 +92,29 @@ final class AgentPill {
                 panel.setFrame(frame, display: true)
             }
         }
+        if !wanted {
+            // Fade in; if a fade-out was still running this picks up from wherever it had got to.
+            wanted = true
+            panel.ignoresMouseEvents = false
+            if !panel.isVisible { panel.alphaValue = 0 }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        }
         if !Config.noOverlay { panel.orderFrontRegardless() }
         // The glow wears the colour of the newest agent that is working.
-        let color = (agents.last(where: { $0.phase == .working || $0.phase == .thinking }) ?? agents.last)?.color ?? .controlAccentColor
+        let lead = agents.last(where: { $0.phase == .working || $0.phase == .thinking }) ?? agents.last
+        let color = lead?.color ?? .controlAccentColor
+        let leadID = lead.map { ObjectIdentifier($0) }
+        let changed = leadID != glowAgent
+        glowAgent = leadID
         if glows.count != NSScreen.screens.count {
             glows.forEach { $0.hide() }
             glows = NSScreen.screens.map { EdgeGlow(screen: $0) }
         }
-        glows.forEach { $0.show(color) }
+        glows.forEach { $0.show(color, breathe: changed) }
     }
 }
 
@@ -160,8 +196,10 @@ private struct PillChip: View {
     }
 }
 
-/// A soft, breathing glow along the edges of one screen. Click-through and never in screenshots
-/// Hands takes (its own windows are left out of captures).
+/// A soft glow along the edges of one screen. It breathes twice when it appears or a different
+/// agent takes over, then holds steady: a full-screen layer animating forever keeps the GPU busy
+/// for as long as an agent runs. Click-through and never in screenshots Hands takes (its own
+/// windows are left out of captures).
 @MainActor
 private final class EdgeGlow {
     private let window: NSWindow
@@ -184,7 +222,7 @@ private final class EdgeGlow {
         edges.forEach(root.addSublayer)
     }
 
-    func show(_ color: NSColor) {
+    func show(_ color: NSColor, breathe: Bool = true) {
         let b = CGRect(origin: .zero, size: screen.frame.size)
         let depth: CGFloat = 22
         let strong = color.withAlphaComponent(0.55).cgColor, clear = color.withAlphaComponent(0).cgColor
@@ -209,17 +247,27 @@ private final class EdgeGlow {
             window.alphaValue = 0
             if !Config.noOverlay { window.orderFrontRegardless() }
             NSAnimationContext.runAnimationGroup { $0.duration = 0.4; window.animator().alphaValue = 1 }
-            let breathe = CABasicAnimation(keyPath: "opacity")
-            breathe.fromValue = 1
-            breathe.toValue = 0.45
-            breathe.duration = 1.6
-            breathe.autoreverses = true
-            breathe.repeatCount = .infinity
-            breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.contentView?.layer?.add(breathe, forKey: "breathe")
+            startBreathing()
         } else {
             NSAnimationContext.runAnimationGroup { $0.duration = 0.2; window.animator().alphaValue = 1 }
+            if breathe { startBreathing() }
         }
+    }
+
+    /// Two slow breaths, then the glow rests at full strength (the animation removes itself).
+    /// Skipped with Reduce Motion on: the glow just fades in and stays.
+    private func startBreathing() {
+        guard let layer = window.contentView?.layer else { return }
+        layer.removeAnimation(forKey: "breathe")
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = 1
+        breathe.toValue = 0.45
+        breathe.duration = 1.6
+        breathe.autoreverses = true
+        breathe.repeatCount = 2
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(breathe, forKey: "breathe")
     }
 
     func hide() {

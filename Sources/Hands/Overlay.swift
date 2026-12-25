@@ -234,7 +234,8 @@ enum PenShape {
 }
 
 /// Click-through, full-screen windows that draw marks in an agent's colour: shape-fitted pen loops,
-/// boxes, underlines and arrows, each drawn on like a felt-tip pen, with a glass label beside it.
+/// boxes, underlines and arrows, each drawn on like a felt-tip pen, with a small solid label pill
+/// (the agent's colour, white text) beside it.
 /// One controller per agent.
 @MainActor
 final class OverlayController {
@@ -325,6 +326,8 @@ final class OverlayController {
         let view = h.view
         var pen: [CGPoint] = []
         var labelBox = CGRect(origin: r.origin, size: .zero)
+        // Ink that reaches outside `labelBox` (an arrow's shaft and head), which the label must also miss.
+        var stray: [CGPoint] = []
         let duration: Double
         switch m.kind {
         case .note:
@@ -344,17 +347,26 @@ final class OverlayController {
         case .underline:
             pen = PenShape.underline(r)
             duration = view.addPen(pen, width: 4, fill: false, delay: delay, driven: driven)
-            labelBox = r.union(CGRect(origin: pen.last ?? r.origin, size: .zero))
+            // The whole stroke, not just its last point: the line sags below its ends in the middle.
+            labelBox = pen.reduce(r) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: 0, dy: -2)
         case .arrow:
             let (shaft, head) = PenShape.arrow(from: r.origin, to: local(m.end ?? m.rect.origin))
             pen = shaft
             let d1 = view.addPen(shaft, width: 4.2, fill: false, delay: delay, driven: driven)
-            let d2 = view.addPen(head, width: 4.2, fill: false, delay: delay + d1 * 0.9, taper: false, driven: driven, from: 0.85)
-            duration = d1 * 0.9 + d2
+            if driven {
+                // The pointer traces only the shaft, so the head must not show while it is still on
+                // its way: the head is flicked out from the tip the moment the pointer lands there.
+                view.addPen(head, width: 4.2, fill: false, delay: delay, taper: false, driven: true, burstFrom: head[1])
+                duration = d1
+            } else {
+                let d2 = view.addPen(head, width: 4.2, fill: false, delay: delay + d1 * 0.9, taper: false)
+                duration = d1 * 0.9 + d2
+            }
             labelBox = CGRect(origin: r.origin, size: .zero).insetBy(dx: -10, dy: -10)
+            stray = shaft + head
         }
         if let label = m.label, !label.isEmpty {
-            view.addLabel(label, avoiding: labelBox, delay: delay + duration * 0.75, scale: h.scale)
+            view.addLabel(label, avoiding: labelBox, clearOf: stray, delay: delay + duration * 0.75, scale: h.scale)
         }
         let inks = view.takeDriven()
         let progress: ((Double) -> Void)? = inks.isEmpty ? nil : { e in MarksView.reveal(inks, at: e) }
@@ -420,13 +432,48 @@ final class MarksView: NSView {
     private var pending: [(CAShapeLayer, Double)] = []
     func takeDriven() -> [(CAShapeLayer, Double)] { defer { pending = [] }; return pending }
 
+    /// Reduce Motion (System Settings, Accessibility): marks fade in instead of pulsing or rippling.
+    private static var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// Shows driven strokes up to `e` (0...1) of the pointer's trace. The leading edge of the ink is
+    /// kept exactly at the pen tip: never ahead of it, and nothing left to appear once it has passed.
     static func reveal(_ inks: [(CAShapeLayer, Double)], at e: Double) {
+        let done = e >= 0.9999
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (mask, start) in inks {
-            mask.strokeEnd = CGFloat(max(0, min(1, (e - start) / max(1 - start, 0.0001))))
+            if mask.value(forKey: "penBurst") != nil {
+                // An arrowhead: nothing until the pointer reaches the tip, then a short flick outward.
+                if done { burst(mask) }
+                continue
+            }
+            let raw = max(0, min(1, (e - start) / max(1 - start, 0.0001)))
+            if done || raw >= 1 {
+                // Finished: the round cap comes back so the stroke's own rounded end and glow aren't clipped.
+                mask.lineCap = .round
+                mask.strokeEnd = 1
+            } else if raw <= 0 {
+                mask.strokeEnd = 0
+            } else {
+                // The mask's path starts a little before the stroke (see addPen); skip that part.
+                let lead = (mask.value(forKey: "penLead") as? Double) ?? 0
+                mask.strokeEnd = CGFloat(lead + raw * (1 - lead))
+            }
         }
         CATransaction.commit()
+    }
+
+    /// Opens an arrowhead's mask outward from the tip, once.
+    private static func burst(_ mask: CAShapeLayer) {
+        guard (mask.value(forKey: "penBurst") as? Bool) == true else { return }
+        mask.setValue(false, forKey: "penBurst")
+        mask.opacity = 1
+        let a = CABasicAnimation(keyPath: calm ? "opacity" : "transform.scale")
+        a.fromValue = calm ? 0 : 0.05
+        a.toValue = 1
+        a.duration = 0.12
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        mask.add(a, forKey: "burst")
     }
 
     /// Removes every mark.
@@ -449,11 +496,15 @@ final class MarksView: NSView {
     }
 
     /// A felt-tip stroke along `pts`, revealed from its start like a pen drawing it. Returns its draw time.
+    /// With `driven` and `burstFrom`, the stroke stays hidden until the trace completes and is then
+    /// revealed outward from that point in a short flick (an arrowhead, drawn from the tip).
     @discardableResult
     func addPen(_ pts: [CGPoint], width: CGFloat, fill: Bool, delay: Double, taper: Bool = true,
-                driven: Bool = false, from start: Double = 0) -> Double {
+                driven: Bool = false, from start: Double = 0, burstFrom: CGPoint? = nil) -> Double {
         guard pts.count > 1 else { return 0 }
-        let dur = PenShape.drawTime(pts)
+        // A driven stroke keeps its time, because the pointer tracing it sets the pace; a timed one
+        // draws in half the time under Reduce Motion.
+        let dur = PenShape.drawTime(pts) * (!driven && Self.calm ? 0.5 : 1)
         let center = CGMutablePath()
         center.addLines(between: pts)
 
@@ -496,7 +547,34 @@ final class MarksView: NSView {
         mask.lineCap = .round
         mask.lineJoin = .round
         mask.strokeEnd = 0
-        if driven {
+        if driven, let tip = burstFrom {
+            // A disc centred on the tip, big enough for the whole stroke, grown from nothing when
+            // the trace completes: both barbs of an arrowhead come out of the tip together.
+            let reach = pts.reduce(CGFloat(0)) { max($0, hypot($1.x - tip.x, $1.y - tip.y)) } + width + 4
+            mask.path = CGPath(ellipseIn: CGRect(x: -reach, y: -reach, width: reach * 2, height: reach * 2), transform: nil)
+            mask.position = tip
+            mask.fillColor = NSColor.white.cgColor
+            mask.strokeColor = nil
+            mask.opacity = 0
+            mask.setValue(true, forKey: "penBurst")
+            pending.append((mask, start))
+        } else if driven {
+            // A round cap would uncover ink about (width + 4) pt ahead of the pen tip. So while the
+            // pointer draws, the mask ends in a flat edge exactly at the tip. A flat start would clip
+            // the stroke's own rounded start and glow, so the mask's path begins one cap-length
+            // before the stroke, straight back along its first direction; `penLead` is that extra
+            // part as a fraction of the mask's path, which reveal() skips over.
+            let cap = width + 4
+            let a = pts[0]
+            let b = pts.first { hypot($0.x - a.x, $0.y - a.y) > 0.5 } ?? pts[1]
+            let d = max(hypot(b.x - a.x, b.y - a.y), 0.0001)
+            let back = CGPoint(x: a.x - (b.x - a.x) / d * cap, y: a.y - (b.y - a.y) / d * cap)
+            let led = CGMutablePath()
+            led.addLines(between: [back] + pts)
+            mask.path = led
+            mask.lineCap = .butt
+            let lead = Double(cap / (cap + max(PenShape.length(pts), 1)))
+            mask.setValue(lead, forKey: "penLead")
             pending.append((mask, start))
         } else {
             mask.add(anim("strokeEnd", from: 0, to: 1, dur: dur, delay: delay), forKey: "draw")
@@ -520,6 +598,12 @@ final class MarksView: NSView {
         ring.shadowOpacity = 0.5
         ring.shadowRadius = 6
         ring.shadowOffset = .zero
+        if Self.calm {
+            // Reduce Motion: a quick fade, no pulse and no ripple.
+            ring.add(anim("opacity", from: 0, to: 1, dur: 0.18, delay: delay, timing: CAMediaTimingFunction(name: .easeOut)), forKey: "o")
+            layer?.addSublayer(ring)
+            return 0.2
+        }
         let spring = CASpringAnimation(keyPath: "transform.scale")
         spring.fromValue = 0.4
         spring.toValue = 1
@@ -550,9 +634,11 @@ final class MarksView: NSView {
         return 0.35
     }
 
-    /// A glass label beside a mark, placed where it doesn't cover what's marked (below-right, else
-    /// above, else to the side), rising in with a soft blur.
-    func addLabel(_ text: String, avoiding box: CGRect, delay: Double, scale: CGFloat) {
+    /// A label beside a mark: a solid pill in the agent's colour with white text (not glass; nothing
+    /// behind it shows through). Placed where it doesn't cover what's marked: above, else below, else
+    /// to the right, else to the left, and clear of any ink at `pen` (an arrow's shaft and head).
+    /// It rises in out of a soft blur; under Reduce Motion it only fades.
+    func addLabel(_ text: String, avoiding box: CGRect, clearOf pen: [CGPoint] = [], delay: Double, scale: CGFloat) {
         guard !text.isEmpty else { return }
         let font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
         let size = (text as NSString).size(withAttributes: [.font: font])
@@ -568,9 +654,36 @@ final class MarksView: NSView {
             CGPoint(x: box.minX - gap - w, y: box.midY - h / 2),
         ]
         let inside = bounds.insetBy(dx: 8, dy: 8)
-        var origin = candidates.first { inside.contains(CGRect(origin: $0, size: CGSize(width: w, height: h))) } ?? candidates[0]
-        origin.x = min(max(inside.minX, origin.x), inside.maxX - w)
-        origin.y = min(max(inside.minY, origin.y), inside.maxY - h)
+        let labelSize = CGSize(width: w, height: h)
+        let hitsInk = { (rect: CGRect) -> Bool in
+            let near = rect.insetBy(dx: -6, dy: -6)
+            return pen.contains { near.contains($0) }
+        }
+        // Pushed back on screen if it hangs off an edge.
+        let onScreen = { (p: CGPoint) -> CGRect in
+            let x = min(max(inside.minX, p.x), inside.maxX - w)
+            let y = min(max(inside.minY, p.y), inside.maxY - h)
+            return CGRect(origin: CGPoint(x: x, y: y), size: labelSize)
+        }
+        var origin = candidates[0]
+        if let free = candidates.first(where: {
+            let rect = CGRect(origin: $0, size: labelSize)
+            return inside.contains(rect) && !hitsInk(rect)
+        }) {
+            origin = free
+        } else {
+            // No side has room for it untouched: take the side where, once pushed back on screen,
+            // it covers the least of the mark, rather than always the first.
+            var best = CGFloat.greatestFiniteMagnitude
+            for c in candidates {
+                let rect = onScreen(c)
+                let over = rect.intersection(box)
+                var cost: CGFloat = over.isNull ? 0 : over.width * over.height
+                if hitsInk(rect) { cost += w * h }
+                if cost < best { best = cost; origin = rect.origin }
+            }
+        }
+        origin = onScreen(origin).origin
 
         let pill = CALayer()
         pill.frame = CGRect(origin: origin, size: CGSize(width: w, height: h))
@@ -594,6 +707,8 @@ final class MarksView: NSView {
 
         let ease = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
         pill.add(anim("opacity", from: 0, to: 1, dur: 0.3, delay: delay, timing: ease), forKey: "o")
+        // Reduce Motion: the fade alone. The blur is also the costly part on a busy Mac.
+        if Self.calm { return }
         pill.add(anim("transform.translation.y", from: 6, to: 0, dur: 0.45, delay: delay, timing: ease), forKey: "y")
         pill.add(anim("transform.scale", from: 0.94, to: 1, dur: 0.45, delay: delay, timing: ease), forKey: "s")
         if let blur = CIFilter(name: "CIGaussianBlur") {

@@ -190,6 +190,15 @@ enum Config {
         set { d.set(newValue, forKey: "allowActions") }
     }
 
+    /// Lets agents type and press keys in a window that isn't its app's active one, by making that window the
+    /// app's key window without raising it, activating the app or switching desktops. It uses a private
+    /// window-server call that can change between macOS versions, so it is off unless switched on:
+    /// `defaults write com.andrewdo.hands backgroundKeyWindow -bool true`. Off, Hands refuses as before.
+    static var backgroundKeyWindow: Bool {
+        get { d.object(forKey: "backgroundKeyWindow") as? Bool ?? false }
+        set { d.set(newValue, forKey: "backgroundKeyWindow") }
+    }
+
     /// Most act-then-look rounds for one request, so a confused run can't go on forever.
     static let maxActSteps = 8
 

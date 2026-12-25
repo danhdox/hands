@@ -21,6 +21,8 @@ final class Buddy {
     private var isShowing = false
     /// The bubble panel's current size, eased toward the bubble's wanted size so text changes don't jump.
     private var bubbleSize: CGSize = .zero
+    /// When the last motion step ran, so easing follows the clock rather than the frame rate.
+    private var lastStep: CFTimeInterval = 0
 
     private let pointerSize = CGSize(width: 28, height: 36)
     /// Where the buddy sits relative to the real mouse: just below-right, so it never covers it.
@@ -101,6 +103,7 @@ final class Buddy {
 
     private func startFollowing() {
         followTimer?.invalidate()
+        lastStep = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.step() }
         }
@@ -110,9 +113,17 @@ final class Buddy {
 
     /// Eases the tip toward its goal every frame: snappy when trailing the mouse,
     /// a slower glide when flying to a target.
+    /// The share of the gap closed depends on the time since the last step, so the motion keeps
+    /// the same speed when the timer runs late or frames drop. The rates are the old per-frame
+    /// factors (0.35, 0.16, and 0.3 for the bubble) at 60 Hz: rate = -ln(1 - factor) * 60.
     private func step() {
+        let now = CACurrentMediaTime()
+        // Capped so a long stall eases back in instead of jumping.
+        let dt = min(0.1, max(0, now - lastStep))
+        lastStep = now
         let goal = pinnedTarget ?? mouseTrailPoint()
-        let easing: CGFloat = pinnedTarget == nil ? 0.35 : 0.16
+        let easing = CGFloat(1 - exp(-dt * (pinnedTarget == nil ? 25.85 : 10.46)))
+        let sizeEasing = CGFloat(1 - exp(-dt * 21.4))
         let dx = goal.x - tipPosition.x
         let dy = goal.y - tipPosition.y
         let want = bubble.fittingSize
@@ -121,8 +132,8 @@ final class Buddy {
         guard abs(dx) > 0.3 || abs(dy) > 0.3 || abs(dw) > 0.3 || abs(dh) > 0.3 else { return }
         tipPosition.x += dx * easing
         tipPosition.y += dy * easing
-        bubbleSize.width = abs(dw) > 0.3 ? bubbleSize.width + dw * 0.3 : want.width
-        bubbleSize.height = abs(dh) > 0.3 ? bubbleSize.height + dh * 0.3 : want.height
+        bubbleSize.width = abs(dw) > 0.3 ? bubbleSize.width + dw * sizeEasing : want.width
+        bubbleSize.height = abs(dh) > 0.3 ? bubbleSize.height + dh * sizeEasing : want.height
         pointerPanel.setFrameOrigin(CGPoint(x: tipPosition.x - 2, y: tipPosition.y - pointerSize.height + 2))
         layoutBubble()
     }

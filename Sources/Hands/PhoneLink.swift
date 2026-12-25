@@ -498,23 +498,23 @@ actor PhoneLink {
 /// Saved iPhone steps, replayed without a model. Each `expect` or `set` in a flow is a check: the first one
 /// that fails stops the flow and hands back the screen, so the agent only thinks when something is off.
 enum PhoneFlow {
-    static func url(_ name: String) throws -> URL {
+    static func url(_ name: String, dir kind: String = "flows") throws -> URL {
         guard name.range(of: "^[A-Za-z0-9_-]{1,60}$", options: .regularExpression) != nil else {
             throw HandsError.message("A flow name is letters, numbers, - and _ only.")
         }
-        let dir = Config.supportDir.appendingPathComponent("flows", isDirectory: true)
+        let dir = Config.supportDir.appendingPathComponent(kind, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent(name + ".json")
     }
 
     /// A go-ahead for Share or Send belongs to one run, so it is never saved.
-    static func save(_ steps: [[String: Any]], as name: String) throws {
+    static func save(_ steps: [[String: Any]], as name: String, dir: String = "flows") throws {
         let clean = steps.map { $0.filter { $0.key != "confirmed" } }
-        try JSONSerialization.data(withJSONObject: clean, options: [.prettyPrinted, .sortedKeys]).write(to: url(name), options: .atomic)
+        try JSONSerialization.data(withJSONObject: clean, options: [.prettyPrinted, .sortedKeys]).write(to: url(name, dir: dir), options: .atomic)
     }
 
-    static func load(_ name: String, vars: [String: Any]) throws -> [[String: Any]] {
-        guard let d = try? Data(contentsOf: url(name)), let steps = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else {
+    static func load(_ name: String, vars: [String: Any], dir: String = "flows") throws -> [[String: Any]] {
+        guard let d = try? Data(contentsOf: url(name, dir: dir)), let steps = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else {
             throw HandsError.message("No saved flow called \"\(name)\".")
         }
         return try fill(steps.map { $0.filter { $0.key != "confirmed" } }, vars: vars)

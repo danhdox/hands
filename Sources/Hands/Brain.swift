@@ -88,7 +88,7 @@ final class Brain {
     "countdown":{"type":"string"},\
     "teach":{"type":"boolean"},\
     "actions":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"required":["type"],"properties":{\
-    "type":{"type":"string","enum":["click","double_click","right_click","drag","type","set_value","key","menu","scroll","open_app","use_window","wait","select","format"]},\
+    "type":{"type":"string","enum":["click","double_click","right_click","drag","type","set_value","key","menu","scroll","open_app","use_window","wait","expect","hover","select","format"]},\
     "element":{"type":"integer"},\
     "x":{"type":"number"},"y":{"type":"number"},\
     "text":{"type":"string"},"keys":{"type":"string"},"dy":{"type":"number"},"dx":{"type":"number"},"window":{"type":"integer"},\
