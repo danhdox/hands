@@ -748,12 +748,23 @@ final class ToolHost {
         // then traces the stroke as it appears. A visible pointer makes it clear who is pointing at what.
         let visible = id == 0 || (Windows.find(id)?.onScreen ?? false)
         // The pointer's card keeps off everything being marked in this call, not only the last mark.
-        s.cursor.avoid(resolved.filter { $0.kind != .note }.map(\.rect))
+        s.cursor.avoid(resolved.filter { $0.kind != .note }.flatMap { m -> [CGRect] in
+            guard let e = m.end else { return [m.rect] }
+            return [m.rect, CGRect(x: e.x - 12, y: e.y - 12, width: 24, height: 24)]
+        })
+        // Marks float above every window, so tell the agent when what the user sees there isn't its window.
+        var cover: String?
+        if visible, id != 0, let w = Windows.find(id) {
+            for m in resolved where m.kind != .note && cover == nil {
+                cover = Windows.covering(id, pid: w.pid, at: m.end ?? CGPoint(x: m.rect.midX, y: m.rect.midY))
+            }
+        }
         for m in resolved {
             guard visible, m.kind != .note, let start = OverlayController.penStart(m) else { overlay.add(m); continue }
             overlay.prepare(near: start)   // window up while the pointer glides there, not when the pen lands
+            // No card between marks: it would hop from side to side to keep off them. The marks carry their labels.
+            s.cursor.tuckCard()
             s.cursor.move(to: start)
-            s.cursor.say(Self.drawStatus(m))
             await s.cursor.arrive(limit: 1.0)
             if let trace = overlay.add(m, driven: true) {
                 s.cursor.trace(trace.points, duration: trace.duration, ink: trace.progress)
@@ -777,29 +788,21 @@ final class ToolHost {
             }
         }
         if visible, text.isEmpty { scheduleCursorHide() }
-        return ["text": "Drew \(resolved.count) mark(s) for \(Int(seconds)) s."]
+        let hidden = cover.map { " But that window is behind \($0), so the marks are on top of \($0) and the user can't see what they point at. Ask them to bring the window forward, then draw again." } ?? ""
+        return ["text": "Drew \(resolved.count) mark(s) for \(Int(seconds)) s." + hidden]
     }
 
     /// Where the pointer waits while its card explains a mark: just past the mark's lower-right
-    /// corner (an arrow's tail), clear of the pen stroke.
+    /// corner (or just past an arrow's head), clear of the pen stroke.
     static func restPoint(after m: ResolvedMark) -> CGPoint {
         switch m.kind {
-        case .arrow, .ring: return CGPoint(x: m.rect.minX + 6, y: m.rect.minY + 6)
+        case .arrow:
+            // On from the head, the way the arrow points: going back to the tail would undo the pointing.
+            let end = m.end ?? m.rect.origin, dx = end.x - m.rect.minX, dy = end.y - m.rect.minY, d = max(hypot(dx, dy), 1)
+            return CGPoint(x: end.x + dx / d * 18, y: end.y + dy / d * 18)
+        case .ring: return CGPoint(x: m.rect.minX + 6, y: m.rect.minY + 6)
         case .underline: return CGPoint(x: m.rect.maxX + 8, y: m.rect.maxY + 8)
         default: return CGPoint(x: m.rect.maxX + 16, y: m.rect.maxY + 12)
-        }
-    }
-
-    /// What the pointer's card says while it draws a mark.
-    static func drawStatus(_ m: ResolvedMark) -> String {
-        let what = m.label.flatMap { $0.isEmpty ? nil : $0 }
-        switch m.kind {
-        case .circle: return what.map { "Circling \($0)" } ?? "Circling this"
-        case .box: return what.map { "Marking \($0)" } ?? "Marking this area"
-        case .underline: return what.map { "Underlining \($0)" } ?? "Underlining this"
-        case .arrow: return what.map { "Pointing at \($0)" } ?? "Pointing here"
-        case .ring: return what.map { "Here: \($0)" } ?? "Here"
-        case .note: return what ?? ""
         }
     }
 

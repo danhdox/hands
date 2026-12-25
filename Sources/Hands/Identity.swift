@@ -183,7 +183,7 @@ struct AgentIdentity {
 
     /// The agent's app on this Mac: the host app if it matches, else one in the Applications folders.
     private static func appPath(named names: [String], bundles: [String], hostApp: String?) -> String? {
-        if let hostApp, names.contains(where: { hostApp.localizedCaseInsensitiveContains($0) }) { return hostApp }
+        if let hostApp, names.contains(where: { hostApp.localizedCaseInsensitiveContains($0) }), hasIcon(hostApp) { return hostApp }
         for b in bundles {
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) { return url.path }
         }
@@ -193,6 +193,13 @@ struct AgentIdentity {
             if FileManager.default.fileExists(atPath: p) { return p }
         } }
         return nil
+    }
+
+    /// Whether an app has an icon of its own. Claude Code runs from a helper copy of Claude.app without one,
+    /// and macOS would hand back its blank placeholder for it.
+    private static func hasIcon(_ app: String) -> Bool {
+        let info = Bundle(path: app)?.infoDictionary
+        return info?["CFBundleIconFile"] != nil || info?["CFBundleIconName"] != nil
     }
 
     private static func prettyName(_ client: String) -> String {

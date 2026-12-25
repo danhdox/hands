@@ -30,20 +30,22 @@ final class RevealText: NSView {
 
     /// Lays the text out at `width` and reveals it over about `duration` seconds (nil: by word count).
     /// With `animated` false the words simply appear.
-    func set(_ newText: String, width: CGFloat, maxLines: Int, duration: Double? = nil, animated: Bool = true) {
+    func set(_ newText: String, width: CGFloat, maxLines: Int, duration: Double? = nil, animated: Bool = true, fresh: Bool = false) {
         guard newText != text || words.isEmpty else { return }
         let old = words
         text = newText
         let fade = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
-        for (i, l) in old.enumerated() {
-            guard animated else { l.removeFromSuperlayer(); continue }
-            l.add(anim("opacity", from: 1, to: 0, dur: 0.14, delay: min(Double(i) * 0.004, 0.05), timing: fade), forKey: "out")
+        for l in old {
+            guard animated, !fresh else { l.removeFromSuperlayer(); continue }
+            l.opacity = 0   // stays gone once the fade ends, instead of flashing back until it is removed
+            l.add(anim("opacity", from: 1, to: 0, dur: 0.09, delay: 0, timing: fade), forKey: "out")
             l.add(anim("transform.translation.y", from: 0, to: -3, dur: 0.16, delay: 0, timing: fade), forKey: "up")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { l.removeFromSuperlayer() }
         }
         let (rects, truncated) = layout(newText, width: width, maxLines: maxLines)
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let start = animated && !old.isEmpty ? 0.08 : 0
+        // The new words wait until the old ones are gone, so the two never show on top of each other.
+        let start = animated && !fresh && !old.isEmpty ? 0.1 : 0
         let count = max(rects.count, 1)
         let total = duration ?? min(0.9, 0.18 + Double(count) * 0.035)
         let stagger = count > 1 ? max(0.012, (total - 0.3) / Double(count - 1)) : 0

@@ -833,8 +833,9 @@ final class AgentCursor {
         let w = max(bodyW, title == nil ? 0 : titleLabel.frame.width + 14) + pad * 2
         let h = bodyH + cardHeader + pad * 2 - 2
         bodyText.frame.size = CGSize(width: maxW, height: bodyH + 4)
-        let first = card.isHidden
-        bodyText.set(body, width: maxW, maxLines: maxLines, duration: duration)
+        let first = card.isHidden || cardLeaving
+        cardLeaving = false
+        bodyText.set(body, width: maxW, maxLines: maxLines, duration: duration, fresh: first)
         cardTarget = CGSize(width: w, height: h)
         if first {
             cardSize = cardTarget
@@ -848,6 +849,20 @@ final class AgentCursor {
         applyCard()
         startTimer()
     }
+
+    /// Puts the card away while the pen draws. A card riding along would hop from side to side to keep off
+    /// the mark, and the mark's own label already says what it is. The next `say` or `present` brings it back.
+    func tuckCard() {
+        guard !card.isHidden, !cardLeaving else { return }
+        cardLeaving = true
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; card.animator().alphaValue = 0 },
+                                             completionHandler: { [weak self] in MainActor.assumeIsolated {
+                                                 guard let self, self.cardLeaving else { return }
+                                                 self.cardLeaving = false
+                                                 self.card.isHidden = true
+                                             } })
+    }
+    private var cardLeaving = false
 
     /// Keeps the card off these places (global CoreGraphics rects, top-left origin, as `move(to:)` takes),
     /// such as the thing being circled, so the status never hides what it is about. Pass an empty
@@ -904,6 +919,7 @@ final class AgentCursor {
     func trace(_ points: [CGPoint], duration: Double, ink: ((Double) -> Void)? = nil) {
         guard points.count > 1, position != nil else { ink?(1); return }
         think(false)
+        tuckCard()
         finishInk()
         traceInk = ink
         ink?(0)
